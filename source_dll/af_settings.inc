@@ -4,89 +4,101 @@
 
 { ---------------- settings ---------------- }
 
+{ Every value of S as it is without settings.ini. 2.2.0 reads into a record of its own as well
+  (a change from the website is read on trial before it is written), so the parser fills the
+  record it is given; Settings is the one the library runs on. }
+procedure SetDefaultSettingsTo(var S: TAntiFakeSettings);
+begin
+  S.GeoEnabled := True;
+  S.GeoMaxLookups := DEF_GEO_MAX_LOOKUPS;
+  S.GeoRetrySeconds := DEF_GEO_RETRY_SECONDS;
+  S.GeoTimeoutMs := DEF_GEO_TIMEOUT_MS;
+  S.GeoRefreshDays := DEF_GEO_REFRESH_DAYS;
+  S.GeoKeepDays := DEF_GEO_KEEP_DAYS;
+  S.GeoTextPlain := False;
+  S.VisitKeepCount := DEF_VISIT_KEEP_COUNT;
+  S.VisitKeepDays := DEF_VISIT_KEEP_DAYS;
+  S.VisitCooldownMinutes := DEF_VISIT_COOLDOWN_MINUTES;
+  S.LastVisitsRows := 500;
+  S.CommandCooldownSeconds := 3;
+  S.HeavyCooldownSeconds := 10;
+  S.MaxListsPerSecond := 3;
+  S.PublicCommands := True;
+  S.Trace := False;
+  S.LinesPerTick := 4;
+  S.MaxQueuedLines := 200;
+  S.ActiveDays := DEF_ACTIVE_DAYS;
+  S.MysqlEngine := ENGINE_BIN;
+  S.MysqlHost := '';
+  S.MysqlPort := 3306;
+  S.MysqlDatabase := 'soldat';
+  S.MysqlUser := '';
+  S.MysqlPassword := '';
+  S.MysqlServerKey := '';
+  S.MysqlServerId := 1;
+  S.MysqlMinutes := 60;
+  S.SyncSeconds := 3;
+  S.MysqlCodepage := 1250;
+  S.SharedSearch := False;
+  S.SharedLinks := False;
+  S.ColMain := $F0E68C;
+  S.ColInfo := $87CEEB;
+  S.ColData := $C0C0C0;
+  S.ColWarn := $FFD700;
+  S.ColError := $FF6347;
+  S.ColGood := $66CC66;
+  S.JournalSeconds := 10;
+  S.BackupHours := 24;
+  S.BackupKeep := 7;
+  S.CmdVisits := 1;
+  S.CmdVisitStats := 2;
+  S.CmdVisitsOf := 0;
+  S.CmdStatus := 1;
+  S.CmdNames := 1;
+  S.CmdStopSteam := 1;
+  S.CmdLocate := 1;
+  S.CmdProfiles := 0;
+  S.CmdSearch := 0;
+  S.CmdMulti := 0;
+  S.CmdHelp := 2;
+  S.CmdLastVisitors := 2;
+  S.MultiNotice := True;
+  S.MultiMinLinks := 1;
+  S.MultiByAddress := True;
+  S.MultiReportScore := 55;
+  S.MultiMinSignals := 1;
+  S.MultiMaxLinks := 25;
+  S.MultiMaxShared := 20;
+  S.MultiMaxSharedPC := 200;
+  S.SteamKey := '';
+  S.SteamRefreshDays := DEF_STEAM_REFRESH_DAYS;
+  S.SteamBatch := DEF_STEAM_BATCH;
+  S.CurlPath := 'curl';
+  S.CurlTimeoutSeconds := 10;
+  S.AddressDays := DEF_ADDRESS_DAYS;
+  S.NameDays := DEF_NAME_DAYS;
+  S.HwidDays := DEF_HWID_DAYS;
+  S.MaxAddresses := DEF_MAX_ADDRESSES;
+  S.ProfileDays := DEF_PROFILE_DAYS;
+  S.SaveMinutes := DEF_SAVE_MINUTES;
+  S.ResultsPerPage := DEF_RESULTS_PER_PAGE;
+  S.TaskTimeoutSeconds := DEF_TASK_TIMEOUT_SECONDS;
+  S.LocateTimeoutSeconds := DEF_LOCATE_TIMEOUT_SECONDS;
+  S.AdminCommands := True;
+  S.PlayerCommands := False;
+  S.ChatCommands := False;
+  S.DatabaseFile := 'nickreg/antifake.dat';
+  S.WebState := True;
+  S.WebSettings := False;
+  S.WebVerdicts := False;
+  S.WebRetentionFloor := DEF_WEB_RETENTION_FLOOR;
+  S.Loaded := False;
+  S.Message := '';
+end;
+
 procedure SetDefaultSettings;
 begin
-  Settings.GeoEnabled := True;
-  Settings.GeoMaxLookups := DEF_GEO_MAX_LOOKUPS;
-  Settings.GeoRetrySeconds := DEF_GEO_RETRY_SECONDS;
-  Settings.GeoTimeoutMs := DEF_GEO_TIMEOUT_MS;
-  Settings.GeoRefreshDays := DEF_GEO_REFRESH_DAYS;
-  Settings.GeoKeepDays := DEF_GEO_KEEP_DAYS;
-  Settings.GeoTextPlain := False;
-  Settings.VisitKeepCount := DEF_VISIT_KEEP_COUNT;
-  Settings.VisitKeepDays := DEF_VISIT_KEEP_DAYS;
-  Settings.VisitCooldownMinutes := DEF_VISIT_COOLDOWN_MINUTES;
-  Settings.LastVisitsRows := 500;
-  Settings.CommandCooldownSeconds := 3;
-  Settings.HeavyCooldownSeconds := 10;
-  Settings.MaxListsPerSecond := 3;
-  Settings.PublicCommands := True;
-  Settings.Trace := False;
-  Settings.LinesPerTick := 4;
-  Settings.MaxQueuedLines := 200;
-  Settings.ActiveDays := DEF_ACTIVE_DAYS;
-  Settings.MysqlEngine := ENGINE_BIN;
-  Settings.MysqlHost := '';
-  Settings.MysqlPort := 3306;
-  Settings.MysqlDatabase := 'soldat';
-  Settings.MysqlUser := '';
-  Settings.MysqlPassword := '';
-  Settings.MysqlServerKey := '';
-  Settings.MysqlServerId := 1;
-  Settings.MysqlMinutes := 60;
-  Settings.SyncSeconds := 3;
-  Settings.MysqlCodepage := 1250;
-  Settings.SharedSearch := False;
-  Settings.SharedLinks := False;
-  Settings.ColMain := $F0E68C;
-  Settings.ColInfo := $87CEEB;
-  Settings.ColData := $C0C0C0;
-  Settings.ColWarn := $FFD700;
-  Settings.ColError := $FF6347;
-  Settings.ColGood := $66CC66;
-  Settings.JournalSeconds := 10;
-  Settings.BackupHours := 24;
-  Settings.BackupKeep := 7;
-  Settings.CmdVisits := 1;
-  Settings.CmdVisitStats := 2;
-  Settings.CmdVisitsOf := 0;
-  Settings.CmdStatus := 1;
-  Settings.CmdNames := 1;
-  Settings.CmdStopSteam := 1;
-  Settings.CmdLocate := 1;
-  Settings.CmdProfiles := 0;
-  Settings.CmdSearch := 0;
-  Settings.CmdMulti := 0;
-  Settings.CmdHelp := 2;
-  Settings.CmdLastVisitors := 2;
-  Settings.MultiNotice := True;
-  Settings.MultiMinLinks := 1;
-  Settings.MultiByAddress := True;
-  Settings.MultiReportScore := 55;
-  Settings.MultiMinSignals := 1;
-  Settings.MultiMaxLinks := 25;
-  Settings.MultiMaxShared := 20;
-  Settings.MultiMaxSharedPC := 200;
-  Settings.SteamKey := '';
-  Settings.SteamRefreshDays := DEF_STEAM_REFRESH_DAYS;
-  Settings.SteamBatch := DEF_STEAM_BATCH;
-  Settings.CurlPath := 'curl';
-  Settings.CurlTimeoutSeconds := 10;
-  Settings.AddressDays := DEF_ADDRESS_DAYS;
-  Settings.NameDays := DEF_NAME_DAYS;
-  Settings.HwidDays := DEF_HWID_DAYS;
-  Settings.MaxAddresses := DEF_MAX_ADDRESSES;
-  Settings.ProfileDays := DEF_PROFILE_DAYS;
-  Settings.SaveMinutes := DEF_SAVE_MINUTES;
-  Settings.ResultsPerPage := DEF_RESULTS_PER_PAGE;
-  Settings.TaskTimeoutSeconds := DEF_TASK_TIMEOUT_SECONDS;
-  Settings.LocateTimeoutSeconds := DEF_LOCATE_TIMEOUT_SECONDS;
-  Settings.AdminCommands := True;
-  Settings.PlayerCommands := False;
-  Settings.ChatCommands := False;
-  Settings.DatabaseFile := 'nickreg/antifake.dat';
-  Settings.Loaded := False;
-  Settings.Message := '';
+  SetDefaultSettingsTo(Settings);
 end;
 
 function SettingBool(const V: string; Def: Boolean): Boolean;
@@ -191,117 +203,337 @@ begin
     end;
 end;
 
-{ settings.ini: sections are only a comment here, the key alone decides }
-procedure ApplySetting(const Key, Value: string; var Bad, Unknown: Integer);
+{ settings.ini: sections are only a comment here, the key alone decides. Every key this knows is
+  either one a website may change (AF_SETTINGS_ALLOWED, af_setedit.inc) or one it never changes
+  (AF_SETTINGS_NEVER below): tests/afcore.pas reads this procedure and checks both lists. }
+procedure ApplySettingTo(var S: TAntiFakeSettings; const Key, Value: string; var Bad, Unknown: Integer);
 var
   K: string;
 begin
   K := LowerCase(Trim(Key));
   if K = 'databasefile' then
-    Settings.DatabaseFile := {$IFDEF UNIX}StringReplace(Trim(Value), '\', '/', [rfReplaceAll]){$ELSE}Trim(Value){$ENDIF}
-  else if K = 'saveintervalminutes' then Settings.SaveMinutes := SettingInt(Value, DEF_SAVE_MINUTES, 1, 1440, Bad)
-  else if K = 'resultsperpage' then Settings.ResultsPerPage := SettingInt(Value, DEF_RESULTS_PER_PAGE, 3, 30, Bad)
-  else if K = 'tasktimeoutseconds' then Settings.TaskTimeoutSeconds := SettingInt(Value, DEF_TASK_TIMEOUT_SECONDS, 5, 600, Bad)
-  else if K = 'locatetimeoutseconds' then Settings.LocateTimeoutSeconds := SettingInt(Value, DEF_LOCATE_TIMEOUT_SECONDS, 5, 600, Bad)
-  else if K = 'admincommands' then Settings.AdminCommands := SettingBool(Value, True, Bad)
-  else if K = 'playercommands' then Settings.PlayerCommands := SettingBool(Value, False, Bad)
-  else if K = 'chatcommands' then Settings.ChatCommands := SettingBool(Value, False, Bad)
-  else if K = 'enabled' then Settings.GeoEnabled := SettingBool(Value, True, Bad)
-  else if K = 'maxlookups' then Settings.GeoMaxLookups := SettingInt(Value, DEF_GEO_MAX_LOOKUPS, 1, 32, Bad)
-  else if K = 'retryseconds' then Settings.GeoRetrySeconds := SettingInt(Value, DEF_GEO_RETRY_SECONDS, 10, 86400, Bad)
-  else if K = 'timeoutms' then Settings.GeoTimeoutMs := SettingInt(Value, DEF_GEO_TIMEOUT_MS, 500, 60000, Bad)
-  else if K = 'refreshdays' then Settings.GeoRefreshDays := SettingInt(Value, DEF_GEO_REFRESH_DAYS, 1, 3650, Bad)
-  else if K = 'geokeepdays' then Settings.GeoKeepDays := SettingInt(Value, DEF_GEO_KEEP_DAYS, 0, 3650, Bad)
-  else if K = 'geotextplain' then Settings.GeoTextPlain := SettingBool(Value, False, Bad)
-  else if K = 'visitkeepcount' then Settings.VisitKeepCount := SettingInt(Value, DEF_VISIT_KEEP_COUNT, 0, MAX_VISITS_HARD, Bad)
-  else if K = 'visitkeepdays' then Settings.VisitKeepDays := SettingInt(Value, DEF_VISIT_KEEP_DAYS, 0, 3650, Bad)
-  else if K = 'visitcooldownminutes' then Settings.VisitCooldownMinutes := SettingInt(Value, DEF_VISIT_COOLDOWN_MINUTES, 0, 1440, Bad)
-  else if K = 'lastvisitsrows' then Settings.LastVisitsRows := SettingInt(Value, 500, 10, 5000, Bad)
-  else if K = 'commandcooldownseconds' then Settings.CommandCooldownSeconds := SettingInt(Value, 3, 0, 120, Bad)
-  else if K = 'heavycooldownseconds' then Settings.HeavyCooldownSeconds := SettingInt(Value, 10, 0, 600, Bad)
-  else if K = 'maxlistspersecond' then Settings.MaxListsPerSecond := SettingInt(Value, 3, 1, 60, Bad)
-  else if K = 'publiccommands' then Settings.PublicCommands := SettingBool(Value, True, Bad)
-  else if K = 'trace' then Settings.Trace := SettingBool(Value, False, Bad)
-  else if K = 'linespertick' then Settings.LinesPerTick := SettingInt(Value, 4, 1, 10, Bad)
-  else if K = 'maxqueuedlines' then Settings.MaxQueuedLines := SettingInt(Value, 200, 20, 2000, Bad)
-  else if K = 'activedays' then Settings.ActiveDays := SettingInt(Value, DEF_ACTIVE_DAYS, 0, 3650, Bad)
-  else if K = 'journalseconds' then Settings.JournalSeconds := SettingInt(Value, 10, 0, 3600, Bad)
+    S.DatabaseFile := {$IFDEF UNIX}StringReplace(Trim(Value), '\', '/', [rfReplaceAll]){$ELSE}Trim(Value){$ENDIF}
+  else if K = 'saveintervalminutes' then S.SaveMinutes := SettingInt(Value, DEF_SAVE_MINUTES, 1, 1440, Bad)
+  else if K = 'resultsperpage' then S.ResultsPerPage := SettingInt(Value, DEF_RESULTS_PER_PAGE, 3, 30, Bad)
+  else if K = 'tasktimeoutseconds' then S.TaskTimeoutSeconds := SettingInt(Value, DEF_TASK_TIMEOUT_SECONDS, 5, 600, Bad)
+  else if K = 'locatetimeoutseconds' then S.LocateTimeoutSeconds := SettingInt(Value, DEF_LOCATE_TIMEOUT_SECONDS, 5, 600, Bad)
+  else if K = 'admincommands' then S.AdminCommands := SettingBool(Value, True, Bad)
+  else if K = 'playercommands' then S.PlayerCommands := SettingBool(Value, False, Bad)
+  else if K = 'chatcommands' then S.ChatCommands := SettingBool(Value, False, Bad)
+  else if K = 'enabled' then S.GeoEnabled := SettingBool(Value, True, Bad)
+  else if K = 'maxlookups' then S.GeoMaxLookups := SettingInt(Value, DEF_GEO_MAX_LOOKUPS, 1, 32, Bad)
+  else if K = 'retryseconds' then S.GeoRetrySeconds := SettingInt(Value, DEF_GEO_RETRY_SECONDS, 10, 86400, Bad)
+  else if K = 'timeoutms' then S.GeoTimeoutMs := SettingInt(Value, DEF_GEO_TIMEOUT_MS, 500, 60000, Bad)
+  else if K = 'refreshdays' then S.GeoRefreshDays := SettingInt(Value, DEF_GEO_REFRESH_DAYS, 1, 3650, Bad)
+  else if K = 'geokeepdays' then S.GeoKeepDays := SettingInt(Value, DEF_GEO_KEEP_DAYS, 0, 3650, Bad)
+  else if K = 'geotextplain' then S.GeoTextPlain := SettingBool(Value, False, Bad)
+  else if K = 'visitkeepcount' then S.VisitKeepCount := SettingInt(Value, DEF_VISIT_KEEP_COUNT, 0, MAX_VISITS_HARD, Bad)
+  else if K = 'visitkeepdays' then S.VisitKeepDays := SettingInt(Value, DEF_VISIT_KEEP_DAYS, 0, 3650, Bad)
+  else if K = 'visitcooldownminutes' then S.VisitCooldownMinutes := SettingInt(Value, DEF_VISIT_COOLDOWN_MINUTES, 0, 1440, Bad)
+  else if K = 'lastvisitsrows' then S.LastVisitsRows := SettingInt(Value, 500, 10, 5000, Bad)
+  else if K = 'commandcooldownseconds' then S.CommandCooldownSeconds := SettingInt(Value, 3, 0, 120, Bad)
+  else if K = 'heavycooldownseconds' then S.HeavyCooldownSeconds := SettingInt(Value, 10, 0, 600, Bad)
+  else if K = 'maxlistspersecond' then S.MaxListsPerSecond := SettingInt(Value, 3, 1, 60, Bad)
+  else if K = 'publiccommands' then S.PublicCommands := SettingBool(Value, True, Bad)
+  else if K = 'trace' then S.Trace := SettingBool(Value, False, Bad)
+  else if K = 'linespertick' then S.LinesPerTick := SettingInt(Value, 4, 1, 10, Bad)
+  else if K = 'maxqueuedlines' then S.MaxQueuedLines := SettingInt(Value, 200, 20, 2000, Bad)
+  else if K = 'activedays' then S.ActiveDays := SettingInt(Value, DEF_ACTIVE_DAYS, 0, 3650, Bad)
+  else if K = 'journalseconds' then S.JournalSeconds := SettingInt(Value, 10, 0, 3600, Bad)
   else if K = 'engine' then
   begin
-    if LowerCase(Trim(Value)) = 'mirror' then Settings.MysqlEngine := ENGINE_MIRROR
-    else if (LowerCase(Trim(Value)) = 'mysql') or (LowerCase(Trim(Value)) = 'shared') then Settings.MysqlEngine := ENGINE_MYSQL
+    if LowerCase(Trim(Value)) = 'mirror' then S.MysqlEngine := ENGINE_MIRROR
+    else if (LowerCase(Trim(Value)) = 'mysql') or (LowerCase(Trim(Value)) = 'shared') then S.MysqlEngine := ENGINE_MYSQL
     else if (LowerCase(Trim(Value)) = 'local') or (LowerCase(Trim(Value)) = 'bin') or (LowerCase(Trim(Value)) = 'file') then
-      Settings.MysqlEngine := ENGINE_BIN
-    else begin Settings.MysqlEngine := ENGINE_BIN; if Trim(Value) <> '' then Inc(Bad); end;
+      S.MysqlEngine := ENGINE_BIN
+    else begin S.MysqlEngine := ENGINE_BIN; if Trim(Value) <> '' then Inc(Bad); end;
   end
-  else if K = 'mysqlhost' then Settings.MysqlHost := Trim(Value)
-  else if K = 'mysqlport' then Settings.MysqlPort := SettingInt(Value, 3306, 1, 65535, Bad)
-  else if K = 'mysqldatabase' then Settings.MysqlDatabase := Trim(Value)
-  else if K = 'mysqluser' then Settings.MysqlUser := Trim(Value)
-  else if K = 'mysqlpassword' then Settings.MysqlPassword := SettingSecret(Value)
-  else if K = 'mysqlserverkey' then Settings.MysqlServerKey := SettingSecret(Value)
-  else if K = 'mysqlserverid' then Settings.MysqlServerId := SettingInt(Value, 1, 1, 100000, Bad)
-  else if K = 'mysqlminutes' then Settings.MysqlMinutes := SettingInt(Value, 60, 1, 10080, Bad)
-  else if K = 'syncseconds' then Settings.SyncSeconds := SettingInt(Value, 3, 1, 60, Bad)
-  else if K = 'mysqlcodepage' then Settings.MysqlCodepage := SettingInt(Value, 1250, 0, 65535, Bad)
-  else if K = 'sharedsearch' then Settings.SharedSearch := SettingBool(Value, False, Bad)
-  else if K = 'sharedlinks' then Settings.SharedLinks := SettingBool(Value, False, Bad)
-  else if K = 'colormain' then Settings.ColMain := SettingColor(Value, $F0E68C, Bad)
-  else if K = 'colorinfo' then Settings.ColInfo := SettingColor(Value, $87CEEB, Bad)
-  else if K = 'colordata' then Settings.ColData := SettingColor(Value, $C0C0C0, Bad)
-  else if K = 'colorwarning' then Settings.ColWarn := SettingColor(Value, $FFD700, Bad)
-  else if K = 'colorerror' then Settings.ColError := SettingColor(Value, $FF6347, Bad)
-  else if K = 'colorgood' then Settings.ColGood := SettingColor(Value, $66CC66, Bad)
-  else if K = 'backuphours' then Settings.BackupHours := SettingInt(Value, 24, 0, 8760, Bad)
-  else if K = 'backupkeep' then Settings.BackupKeep := SettingInt(Value, 7, 1, 100, Bad)
-  else if K = 'playervisits' then Settings.CmdVisits := SettingScope(Value, 1, Bad)
-  else if K = 'playervisitstats' then Settings.CmdVisitStats := SettingScope(Value, 2, Bad)
-  else if K = 'playervisitsof' then Settings.CmdVisitsOf := SettingScope(Value, 0, Bad)
-  else if K = 'playerstatus' then Settings.CmdStatus := SettingScope(Value, 1, Bad)
-  else if K = 'playernames' then Settings.CmdNames := SettingScope(Value, 1, Bad)
-  else if K = 'playersteam' then Settings.CmdStopSteam := SettingScope(Value, 1, Bad)
-  else if K = 'playerlocate' then Settings.CmdLocate := SettingScope(Value, 1, Bad)
-  else if K = 'playerprofiles' then Settings.CmdProfiles := SettingScope(Value, 0, Bad)
-  else if K = 'playersearch' then Settings.CmdSearch := SettingScope(Value, 0, Bad)
-  else if K = 'playermulti' then Settings.CmdMulti := SettingScope(Value, 0, Bad)
-  else if K = 'playerhelp' then Settings.CmdHelp := SettingScope(Value, 2, Bad)
-  else if K = 'playerlastvisitors' then Settings.CmdLastVisitors := SettingScope(Value, 2, Bad)
-  else if K = 'multiaccountnotice' then Settings.MultiNotice := SettingBool(Value, True, Bad)
-  else if K = 'multiaccountminlinks' then Settings.MultiMinLinks := SettingInt(Value, 1, 1, 100, Bad)
-  else if K = 'multiaccountbyaddress' then Settings.MultiByAddress := SettingBool(Value, True, Bad)
-  else if K = 'multiaccountmaxlinks' then Settings.MultiMaxLinks := SettingInt(Value, 25, 1, 500, Bad)
-  else if K = 'multiaccountreportscore' then Settings.MultiReportScore := SettingInt(Value, 55, 1, 100, Bad)
+  else if K = 'mysqlhost' then S.MysqlHost := Trim(Value)
+  else if K = 'mysqlport' then S.MysqlPort := SettingInt(Value, 3306, 1, 65535, Bad)
+  else if K = 'mysqldatabase' then S.MysqlDatabase := Trim(Value)
+  else if K = 'mysqluser' then S.MysqlUser := Trim(Value)
+  else if K = 'mysqlpassword' then S.MysqlPassword := SettingSecret(Value)
+  else if K = 'mysqlserverkey' then S.MysqlServerKey := SettingSecret(Value)
+  else if K = 'mysqlserverid' then S.MysqlServerId := SettingInt(Value, 1, 1, 100000, Bad)
+  else if K = 'mysqlminutes' then S.MysqlMinutes := SettingInt(Value, 60, 1, 10080, Bad)
+  else if K = 'syncseconds' then S.SyncSeconds := SettingInt(Value, 3, 1, 60, Bad)
+  else if K = 'mysqlcodepage' then S.MysqlCodepage := SettingInt(Value, 1250, 0, 65535, Bad)
+  else if K = 'sharedsearch' then S.SharedSearch := SettingBool(Value, False, Bad)
+  else if K = 'sharedlinks' then S.SharedLinks := SettingBool(Value, False, Bad)
+  else if K = 'colormain' then S.ColMain := SettingColor(Value, $F0E68C, Bad)
+  else if K = 'colorinfo' then S.ColInfo := SettingColor(Value, $87CEEB, Bad)
+  else if K = 'colordata' then S.ColData := SettingColor(Value, $C0C0C0, Bad)
+  else if K = 'colorwarning' then S.ColWarn := SettingColor(Value, $FFD700, Bad)
+  else if K = 'colorerror' then S.ColError := SettingColor(Value, $FF6347, Bad)
+  else if K = 'colorgood' then S.ColGood := SettingColor(Value, $66CC66, Bad)
+  else if K = 'backuphours' then S.BackupHours := SettingInt(Value, 24, 0, 8760, Bad)
+  else if K = 'backupkeep' then S.BackupKeep := SettingInt(Value, 7, 1, 100, Bad)
+  else if K = 'playervisits' then S.CmdVisits := SettingScope(Value, 1, Bad)
+  else if K = 'playervisitstats' then S.CmdVisitStats := SettingScope(Value, 2, Bad)
+  else if K = 'playervisitsof' then S.CmdVisitsOf := SettingScope(Value, 0, Bad)
+  else if K = 'playerstatus' then S.CmdStatus := SettingScope(Value, 1, Bad)
+  else if K = 'playernames' then S.CmdNames := SettingScope(Value, 1, Bad)
+  else if K = 'playersteam' then S.CmdStopSteam := SettingScope(Value, 1, Bad)
+  else if K = 'playerlocate' then S.CmdLocate := SettingScope(Value, 1, Bad)
+  else if K = 'playerprofiles' then S.CmdProfiles := SettingScope(Value, 0, Bad)
+  else if K = 'playersearch' then S.CmdSearch := SettingScope(Value, 0, Bad)
+  else if K = 'playermulti' then S.CmdMulti := SettingScope(Value, 0, Bad)
+  else if K = 'playerhelp' then S.CmdHelp := SettingScope(Value, 2, Bad)
+  else if K = 'playerlastvisitors' then S.CmdLastVisitors := SettingScope(Value, 2, Bad)
+  else if K = 'multiaccountnotice' then S.MultiNotice := SettingBool(Value, True, Bad)
+  else if K = 'multiaccountminlinks' then S.MultiMinLinks := SettingInt(Value, 1, 1, 100, Bad)
+  else if K = 'multiaccountbyaddress' then S.MultiByAddress := SettingBool(Value, True, Bad)
+  else if K = 'multiaccountmaxlinks' then S.MultiMaxLinks := SettingInt(Value, 25, 1, 500, Bad)
+  else if K = 'multiaccountreportscore' then S.MultiReportScore := SettingInt(Value, 55, 1, 100, Bad)
   { a pair has four signals at most (computer, Steam, address or network, name): 5 and 6 asked
     for more than there is, and nobody was ever reported; they mean all four }
-  else if K = 'multiaccountminsignals' then Settings.MultiMinSignals := Min(4, SettingInt(Value, 1, 1, 6, Bad))
-  else if K = 'multiaccountmaxshared' then Settings.MultiMaxShared := SettingInt(Value, 20, 2, 1000, Bad)
-  else if K = 'multiaccountmaxsharedcomputer' then Settings.MultiMaxSharedPC := SettingInt(Value, 200, 2, 5000, Bad)
+  else if K = 'multiaccountminsignals' then S.MultiMinSignals := Min(4, SettingInt(Value, 1, 1, 6, Bad))
+  else if K = 'multiaccountmaxshared' then S.MultiMaxShared := SettingInt(Value, 20, 2, 1000, Bad)
+  else if K = 'multiaccountmaxsharedcomputer' then S.MultiMaxSharedPC := SettingInt(Value, 200, 2, 5000, Bad)
   { the names of the keys are read without their section, so the Steam ones carry it }
   { a key in double quotes (as a password may be written) was taken with its quotes. One with
     anything but letters and digits in it would change the address curl asks: it is counted
     with the values out of range and left out (the Steam part stays off) - and never shown. }
   else if K = 'steamapikey' then
   begin
-    Settings.SteamKey := SettingSecret(Value);
-    if not SettingKeyOk(Settings.SteamKey) then
+    S.SteamKey := SettingSecret(Value);
+    if not SettingKeyOk(S.SteamKey) then
     begin
       Inc(Bad);
-      Settings.SteamKey := '';
+      S.SteamKey := '';
     end;
   end
-  else if K = 'steamrefreshdays' then Settings.SteamRefreshDays := SettingInt(Value, DEF_STEAM_REFRESH_DAYS, 1, 365, Bad)
-  else if K = 'steambatchsize' then Settings.SteamBatch := SettingInt(Value, DEF_STEAM_BATCH, 1, 100, Bad)
-  else if K = 'steamcurlpath' then Settings.CurlPath := Trim(Value)
+  else if K = 'steamrefreshdays' then S.SteamRefreshDays := SettingInt(Value, DEF_STEAM_REFRESH_DAYS, 1, 365, Bad)
+  else if K = 'steambatchsize' then S.SteamBatch := SettingInt(Value, DEF_STEAM_BATCH, 1, 100, Bad)
+  else if K = 'steamcurlpath' then S.CurlPath := Trim(Value)
   { at most 30: a question to Steam that hangs is waited for that long, and every second of it
     is a second the end of the server may have to wait }
-  else if K = 'steamtimeoutseconds' then Settings.CurlTimeoutSeconds := SettingInt(Value, 10, 2, 30, Bad)
-  else if K = 'addressdays' then Settings.AddressDays := SettingInt(Value, DEF_ADDRESS_DAYS, 0, 3650, Bad)
-  else if K = 'namedays' then Settings.NameDays := SettingInt(Value, DEF_NAME_DAYS, 0, 3650, Bad)
-  else if K = 'hwiddays' then Settings.HwidDays := SettingInt(Value, DEF_HWID_DAYS, 0, 3650, Bad)
-  else if K = 'maxaddresses' then Settings.MaxAddresses := SettingInt(Value, DEF_MAX_ADDRESSES, 0, 1000, Bad)
-  else if K = 'profiledays' then Settings.ProfileDays := SettingInt(Value, DEF_PROFILE_DAYS, 0, 3650, Bad)
+  else if K = 'steamtimeoutseconds' then S.CurlTimeoutSeconds := SettingInt(Value, 10, 2, 30, Bad)
+  else if K = 'addressdays' then S.AddressDays := SettingInt(Value, DEF_ADDRESS_DAYS, 0, 3650, Bad)
+  else if K = 'namedays' then S.NameDays := SettingInt(Value, DEF_NAME_DAYS, 0, 3650, Bad)
+  else if K = 'hwiddays' then S.HwidDays := SettingInt(Value, DEF_HWID_DAYS, 0, 3650, Bad)
+  else if K = 'maxaddresses' then S.MaxAddresses := SettingInt(Value, DEF_MAX_ADDRESSES, 0, 1000, Bad)
+  else if K = 'profiledays' then S.ProfileDays := SettingInt(Value, DEF_PROFILE_DAYS, 0, 3650, Bad)
+  { [Website], 2.2.0 }
+  else if K = 'webstate' then S.WebState := SettingBool(Value, True, Bad)
+  else if K = 'websettings' then S.WebSettings := SettingBool(Value, False, Bad)
+  else if K = 'webverdicts' then S.WebVerdicts := SettingBool(Value, False, Bad)
+  else if K = 'webretentionfloor' then S.WebRetentionFloor := SettingInt(Value, DEF_WEB_RETENTION_FLOOR, 1, 3650, Bad)
   else
     Inc(Unknown);
+end;
+
+procedure ApplySetting(const Key, Value: string; var Bad, Unknown: Integer);
+begin
+  ApplySettingTo(Settings, Key, Value, Bad, Unknown);
+end;
+
+{ The value of a line without the comment behind it. The README writes the settings as
+  "Engine = mirror   ; local | mirror | mysql", and that comment used to become part of the
+  value: an Engine nobody knew, a SteamApiKey of "; empty = ...". A comment starts at a ';'
+  that follows a space or a tab, or at a ';' right after the '='. A value that has to keep
+  such a ';' (a password) is written in double quotes, and the closing quote ends it. }
+function SettingValueOf(const Raw: string): string;
+var
+  p: Integer;
+begin
+  Result := Trim(Raw);
+  if Result = '' then Exit;
+  if Result[1] = '"' then
+  begin
+    p := Pos('"', Copy(Result, 2, Length(Result)));
+    if p > 0 then Result := Copy(Result, 1, p + 1);
+    Exit;
+  end;
+  if Result[1] = ';' then
+  begin
+    Result := '';
+    Exit;
+  end;
+  for p := 2 to Length(Result) do
+    if (Result[p] = ';') and ((Result[p - 1] = ' ') or (Result[p - 1] = #9)) then
+    begin
+      Result := TrimRight(Copy(Result, 1, p - 1));
+      Exit;
+    end;
+end;
+
+{ The text of settings.ini into S, the way 2.1.1 read the file: the lines as TStringList splits
+  them (CR, LF or both; a UTF-8 BOM is taken off and the text after it turned into the code page
+  of the system, as LoadFromFile did), the defaults first, then every line that sets a key, the
+  last one of a key winning. Bad counts the values out of range, Unknown the keys nobody knows. }
+procedure LoadSettingsText(const Text: AnsiString; var S: TAntiFakeSettings; out Bad, Unknown: Integer);
+var
+  L: TStringList;
+  M: TMemoryStream;
+  i, Eq: Integer;
+  Line, Key, Val: string;
+begin
+  Bad := 0;
+  Unknown := 0;
+  SetDefaultSettingsTo(S);
+  L := TStringList.Create;
+  M := TMemoryStream.Create;
+  try
+    if Text <> '' then M.WriteBuffer(Text[1], Length(Text));
+    M.Position := 0;
+    L.LoadFromStream(M);
+    for i := 0 to L.Count - 1 do
+    begin
+      Line := Trim(L[i]);
+      if (Line = '') or (Line[1] = ';') or (Line[1] = '#') or (Line[1] = '[') then Continue;
+      Eq := Pos('=', Line);
+      if Eq < 2 then Continue;
+      Key := Copy(Line, 1, Eq - 1);
+      Val := SettingValueOf(Copy(Line, Eq + 1, Length(Line)));
+      ApplySettingTo(S, Key, Val, Bad, Unknown);
+    end;
+  finally
+    M.Free;
+    L.Free;
+  end;
+end;
+
+{ The keys of ApplySettingTo a website never changes (PLAN 5.4): it may show them (Secret: only
+  whether one is set), and a change of one takes the file and a new start of the script. }
+type
+  TAfNeverKey = record
+    Section, Key: string;
+    Secret: Boolean;
+  end;
+
+const
+  AF_SETTINGS_NEVER: array[0..49] of TAfNeverKey = (
+    (Section: 'General'; Key: 'DatabaseFile'; Secret: False),
+    (Section: 'General'; Key: 'SaveIntervalMinutes'; Secret: False),
+    (Section: 'Storage'; Key: 'JournalSeconds'; Secret: False),
+    (Section: 'Storage'; Key: 'BackupHours'; Secret: False),
+    (Section: 'Storage'; Key: 'BackupKeep'; Secret: False),
+    (Section: 'MySQL'; Key: 'Engine'; Secret: False),
+    (Section: 'MySQL'; Key: 'MysqlHost'; Secret: False),
+    (Section: 'MySQL'; Key: 'MysqlPort'; Secret: False),
+    (Section: 'MySQL'; Key: 'MysqlDatabase'; Secret: False),
+    (Section: 'MySQL'; Key: 'MysqlUser'; Secret: True),
+    (Section: 'MySQL'; Key: 'MysqlPassword'; Secret: True),
+    (Section: 'MySQL'; Key: 'MysqlServerKey'; Secret: False),
+    (Section: 'MySQL'; Key: 'MysqlServerId'; Secret: False),
+    (Section: 'MySQL'; Key: 'MysqlMinutes'; Secret: False),
+    (Section: 'MySQL'; Key: 'SyncSeconds'; Secret: False),
+    (Section: 'MySQL'; Key: 'MysqlCodepage'; Secret: False),
+    (Section: 'MySQL'; Key: 'SharedSearch'; Secret: False),
+    (Section: 'MySQL'; Key: 'SharedLinks'; Secret: False),
+    (Section: 'Commands'; Key: 'AdminCommands'; Secret: False),
+    (Section: 'Commands'; Key: 'PlayerCommands'; Secret: False),
+    (Section: 'Commands'; Key: 'ChatCommands'; Secret: False),
+    (Section: 'Commands'; Key: 'PublicCommands'; Secret: False),
+    (Section: 'Commands'; Key: 'CommandCooldownSeconds'; Secret: False),
+    (Section: 'Commands'; Key: 'HeavyCooldownSeconds'; Secret: False),
+    (Section: 'Commands'; Key: 'MaxListsPerSecond'; Secret: False),
+    (Section: 'Commands'; Key: 'LinesPerTick'; Secret: False),
+    (Section: 'Commands'; Key: 'MaxQueuedLines'; Secret: False),
+    (Section: 'Commands'; Key: 'ResultsPerPage'; Secret: False),
+    (Section: 'Commands'; Key: 'TaskTimeoutSeconds'; Secret: False),
+    (Section: 'Commands'; Key: 'LocateTimeoutSeconds'; Secret: False),
+    (Section: 'Colors'; Key: 'ColorMain'; Secret: False),
+    (Section: 'Colors'; Key: 'ColorInfo'; Secret: False),
+    (Section: 'Colors'; Key: 'ColorData'; Secret: False),
+    (Section: 'Colors'; Key: 'ColorWarning'; Secret: False),
+    (Section: 'Colors'; Key: 'ColorError'; Secret: False),
+    (Section: 'Colors'; Key: 'ColorGood'; Secret: False),
+    (Section: 'Diagnostics'; Key: 'Trace'; Secret: False),
+    (Section: 'Geo'; Key: 'MaxLookups'; Secret: False),
+    (Section: 'Geo'; Key: 'RetrySeconds'; Secret: False),
+    (Section: 'Geo'; Key: 'TimeoutMs'; Secret: False),
+    (Section: 'Geo'; Key: 'GeoTextPlain'; Secret: False),
+    (Section: 'Steam'; Key: 'SteamApiKey'; Secret: True),
+    (Section: 'Steam'; Key: 'SteamBatchSize'; Secret: False),
+    (Section: 'Steam'; Key: 'SteamCurlPath'; Secret: False),
+    (Section: 'Steam'; Key: 'SteamTimeoutSeconds'; Secret: False),
+    (Section: 'Retention'; Key: 'ProfileDays'; Secret: False),
+    (Section: 'Website'; Key: 'WebState'; Secret: False),
+    (Section: 'Website'; Key: 'WebSettings'; Secret: False),
+    (Section: 'Website'; Key: 'WebVerdicts'; Secret: False),
+    (Section: 'Website'; Key: 'WebRetentionFloor'; Secret: False));
+
+function ColorText(C: Integer): string;
+begin
+  Result := IntToHex(C and $FFFFFF, 6);
+end;
+
+function EngineText(E: Integer): string;
+begin
+  if E = ENGINE_MIRROR then Result := 'mirror'
+  else if E = ENGINE_MYSQL then Result := 'mysql'
+  else Result := 'local';
+end;
+
+{ a key of AF_SETTINGS_NEVER as S has it, for a website to show; '' for a secret (the caller says
+  only whether one is set) }
+function NeverKeyValue(const S: TAntiFakeSettings; const Key: string): string;
+var
+  K: string;
+begin
+  K := LowerCase(Key);
+  Result := '';
+  if K = 'databasefile' then Result := S.DatabaseFile
+  else if K = 'saveintervalminutes' then Result := IntToStr(S.SaveMinutes)
+  else if K = 'journalseconds' then Result := IntToStr(S.JournalSeconds)
+  else if K = 'backuphours' then Result := IntToStr(S.BackupHours)
+  else if K = 'backupkeep' then Result := IntToStr(S.BackupKeep)
+  else if K = 'engine' then Result := EngineText(S.MysqlEngine)
+  else if K = 'mysqlhost' then Result := S.MysqlHost
+  else if K = 'mysqlport' then Result := IntToStr(S.MysqlPort)
+  else if K = 'mysqldatabase' then Result := S.MysqlDatabase
+  else if K = 'mysqlserverkey' then Result := S.MysqlServerKey
+  else if K = 'mysqlserverid' then Result := IntToStr(S.MysqlServerId)
+  else if K = 'mysqlminutes' then Result := IntToStr(S.MysqlMinutes)
+  else if K = 'syncseconds' then Result := IntToStr(S.SyncSeconds)
+  else if K = 'mysqlcodepage' then Result := IntToStr(S.MysqlCodepage)
+  else if K = 'sharedsearch' then Result := IntToStr(Ord(S.SharedSearch))
+  else if K = 'sharedlinks' then Result := IntToStr(Ord(S.SharedLinks))
+  else if K = 'admincommands' then Result := IntToStr(Ord(S.AdminCommands))
+  else if K = 'playercommands' then Result := IntToStr(Ord(S.PlayerCommands))
+  else if K = 'chatcommands' then Result := IntToStr(Ord(S.ChatCommands))
+  else if K = 'publiccommands' then Result := IntToStr(Ord(S.PublicCommands))
+  else if K = 'commandcooldownseconds' then Result := IntToStr(S.CommandCooldownSeconds)
+  else if K = 'heavycooldownseconds' then Result := IntToStr(S.HeavyCooldownSeconds)
+  else if K = 'maxlistspersecond' then Result := IntToStr(S.MaxListsPerSecond)
+  else if K = 'linespertick' then Result := IntToStr(S.LinesPerTick)
+  else if K = 'maxqueuedlines' then Result := IntToStr(S.MaxQueuedLines)
+  else if K = 'resultsperpage' then Result := IntToStr(S.ResultsPerPage)
+  else if K = 'tasktimeoutseconds' then Result := IntToStr(S.TaskTimeoutSeconds)
+  else if K = 'locatetimeoutseconds' then Result := IntToStr(S.LocateTimeoutSeconds)
+  else if K = 'colormain' then Result := ColorText(S.ColMain)
+  else if K = 'colorinfo' then Result := ColorText(S.ColInfo)
+  else if K = 'colordata' then Result := ColorText(S.ColData)
+  else if K = 'colorwarning' then Result := ColorText(S.ColWarn)
+  else if K = 'colorerror' then Result := ColorText(S.ColError)
+  else if K = 'colorgood' then Result := ColorText(S.ColGood)
+  else if K = 'trace' then Result := IntToStr(Ord(S.Trace))
+  else if K = 'maxlookups' then Result := IntToStr(S.GeoMaxLookups)
+  else if K = 'retryseconds' then Result := IntToStr(S.GeoRetrySeconds)
+  else if K = 'timeoutms' then Result := IntToStr(S.GeoTimeoutMs)
+  else if K = 'geotextplain' then Result := IntToStr(Ord(S.GeoTextPlain))
+  else if K = 'steambatchsize' then Result := IntToStr(S.SteamBatch)
+  else if K = 'steamcurlpath' then Result := S.CurlPath
+  else if K = 'steamtimeoutseconds' then Result := IntToStr(S.CurlTimeoutSeconds)
+  else if K = 'profiledays' then Result := IntToStr(S.ProfileDays)
+  else if K = 'webstate' then Result := IntToStr(Ord(S.WebState))
+  else if K = 'websettings' then Result := IntToStr(Ord(S.WebSettings))
+  else if K = 'webverdicts' then Result := IntToStr(Ord(S.WebVerdicts))
+  else if K = 'webretentionfloor' then Result := IntToStr(S.WebRetentionFloor);
+end;
+
+{ whether a secret of AF_SETTINGS_NEVER is set in S }
+function NeverKeySet(const S: TAntiFakeSettings; const Key: string): Boolean;
+var
+  K: string;
+begin
+  K := LowerCase(Key);
+  if K = 'mysqluser' then Result := S.MysqlUser <> ''
+  else if K = 'mysqlpassword' then Result := S.MysqlPassword <> ''
+  else if K = 'steamapikey' then Result := S.SteamKey <> ''
+  else Result := NeverKeyValue(S, Key) <> '';
 end;
 
 { "83.24.17.9" -> "83.24.17.": two addresses of one network start with the same three numbers.
@@ -404,3 +636,193 @@ const
   County" arrived as mojibake. Text is converted once, when it is stored: the Latin-1 range keeps
   its byte, the handful of characters CP1252 adds get theirs, everything else is written with the
   closest plain letter (and an unknown sign becomes '?'). }
+
+{ ---------------- the retention in effect (2.2.0) ----------------
+
+  With Engine = mysql what the cleanup of one server throws away goes on every other server too,
+  so a server never cuts by its own settings.ini alone. For each of the seven keys of how long
+  the data is kept it takes the value that keeps the most among its own, the ones the other
+  servers of the database published (af_web_servers.retention) and the one a website set for all
+  of them (af_web_shared): 0 (no limit) wins, else the largest; VisitKeepCount 0 is 200. A server
+  that joined the database and published nothing (2.1.1, or one that never ran 2.2.0) stops the
+  cutting of lists and visits altogether, until it publishes or is retired, and so does a run that
+  has not read the others yet (the hard limit of 200 visits always holds). Without Engine = mysql
+  the own values are the ones in effect, as before. The numbers are written by the exchange thread
+  and read anywhere without a lock: a reader sees the old or the new one. }
+
+const
+  RET_ADDRESS_DAYS = 0;
+  RET_MAX_ADDRESSES = 1;
+  RET_NAME_DAYS = 2;
+  RET_HWID_DAYS = 3;
+  RET_VISIT_DAYS = 4;
+  RET_VISIT_COUNT = 5;
+  RET_GEO_DAYS = 6;
+  RET_KEYS: array[0..6] of string = ('AddressDays', 'MaxAddresses', 'NameDays', 'HwidDays', 'VisitKeepDays',
+    'VisitKeepCount', 'GeoKeepDays');
+  { why nothing is cut now }
+  HOLD_NONE = 0;          { the limits in effect apply }
+  HOLD_NOT_READ = 1;      { this run has not read the other servers of the database yet }
+  HOLD_PEER = 2;          { server RetHoldServer joined the database and published no limits }
+
+type
+  TRetValues = array[0..6] of Integer;
+
+var
+  { the most the other servers and the website keep, key by key; -1 = nobody else }
+  RetPeer: TRetValues = (-1, -1, -1, -1, -1, -1, -1);
+  RetPeersRead: Boolean = False;
+  RetHoldServer: Integer = 0;
+  { the first whole exchange of this run is done - the other servers read, the values a website
+    set for all of them put into settings.ini: with Engine = mysql the cleanup waits for it }
+  RetFirstRound: Boolean = False;
+
+{ Engine = mysql: the other servers' cleanups count here }
+function RetentionShared: Boolean;
+begin
+  Result := SharedOn or ((Settings.MysqlEngine = ENGINE_MYSQL) and (Trim(Settings.MysqlHost) <> ''));
+end;
+
+function RetentionHold: Integer;
+begin
+  Result := HOLD_NONE;
+  if not RetentionShared then Exit;
+  if not RetPeersRead then Result := HOLD_NOT_READ
+  else if RetHoldServer <> 0 then Result := HOLD_PEER;
+end;
+
+{ of two limits of Key the one that keeps more }
+function RetMoreKept(Key, A, B: Integer): Integer;
+begin
+  if Key = RET_VISIT_COUNT then
+  begin
+    if (A <= 0) or (A > MAX_VISITS_HARD) then A := MAX_VISITS_HARD;
+    if (B <= 0) or (B > MAX_VISITS_HARD) then B := MAX_VISITS_HARD;
+    Result := Max(A, B);
+  end
+  else if (A = 0) or (B = 0) then
+    Result := 0
+  else
+    Result := Max(A, B);
+end;
+
+{ the own value of Key, from settings.ini }
+function RetOwn(const S: TAntiFakeSettings; Key: Integer): Integer;
+begin
+  case Key of
+    RET_ADDRESS_DAYS: Result := S.AddressDays;
+    RET_MAX_ADDRESSES: Result := S.MaxAddresses;
+    RET_NAME_DAYS: Result := S.NameDays;
+    RET_HWID_DAYS: Result := S.HwidDays;
+    RET_VISIT_DAYS: Result := S.VisitKeepDays;
+    RET_VISIT_COUNT: Result := S.VisitKeepCount;
+    RET_GEO_DAYS: Result := S.GeoKeepDays;
+  else
+    Result := 0;
+  end;
+end;
+
+{ the limit of Key in effect here (what RetentionHold allows to cut at all is asked apart) }
+function RetEffective(Key: Integer): Integer;
+var
+  P: Integer;
+begin
+  Result := RetOwn(Settings, Key);
+  if (Key = RET_VISIT_COUNT) and ((Result <= 0) or (Result > MAX_VISITS_HARD)) then Result := MAX_VISITS_HARD;
+  if not RetentionShared then Exit;
+  P := RetPeer[Key];
+  if P >= 0 then Result := RetMoreKept(Key, Result, P);
+end;
+
+{ "AddressDays=180;MaxAddresses=50;NameDays=0;HwidDays=0;VisitKeepDays=365;VisitKeepCount=50;
+  GeoKeepDays=365": what a server publishes in af_web_servers.retention }
+function RetValuesText(const V: TRetValues): string;
+var
+  k: Integer;
+begin
+  Result := '';
+  for k := 0 to High(RET_KEYS) do
+  begin
+    if k > 0 then Result := Result + ';';
+    Result := Result + RET_KEYS[k] + '=' + IntToStr(V[k]);
+  end;
+end;
+
+function RetOwnValues(const S: TAntiFakeSettings): TRetValues;
+var
+  k: Integer;
+begin
+  for k := 0 to High(RET_KEYS) do Result[k] := RetOwn(S, k);
+end;
+
+{ the published text back into numbers; False unless all seven keys are there, each a number
+  0 or more }
+function RetParse(const Text: string; out V: TRetValues): Boolean;
+var
+  L: TStringList;
+  k, q, Eq, N: Integer;
+  Name: string;
+  Seen: array[0..6] of Boolean;
+begin
+  Result := False;
+  for k := 0 to High(RET_KEYS) do
+  begin
+    V[k] := -1;
+    Seen[k] := False;
+  end;
+  if (Text = '') or (Length(Text) > 1000) then Exit;
+  L := TStringList.Create;
+  try
+    L.StrictDelimiter := True;
+    L.Delimiter := ';';
+    L.DelimitedText := Text;
+    for q := 0 to L.Count - 1 do
+    begin
+      Eq := Pos('=', L[q]);
+      if Eq < 2 then Continue;
+      Name := Trim(Copy(L[q], 1, Eq - 1));
+      if not TryStrToInt(Trim(Copy(L[q], Eq + 1, MaxInt)), N) or (N < 0) then Exit;
+      for k := 0 to High(RET_KEYS) do
+        if SameText(Name, RET_KEYS[k]) then
+        begin
+          V[k] := N;
+          Seen[k] := True;
+        end;
+    end;
+  finally L.Free; end;
+  for k := 0 to High(RET_KEYS) do
+    if not Seen[k] then Exit;
+  Result := True;
+end;
+
+{ the limits in effect, as words for /storage and the state of the server: "addresses 365 d / 200,
+  names for ever, computers for ever, visits 365 d / 100, places 365 d" }
+function RetEffectiveText: string;
+
+  function Days(D: Integer): string;
+  begin
+    if D <= 0 then Result := 'for ever' else Result := IntToStr(D) + ' d';
+  end;
+
+var
+  M: Integer;
+begin
+  M := RetEffective(RET_MAX_ADDRESSES);
+  Result := 'addresses ' + Days(RetEffective(RET_ADDRESS_DAYS));
+  if M > 0 then Result := Result + ' / ' + IntToStr(M) else Result := Result + ' / no limit';
+  Result := Result + ', names ' + Days(RetEffective(RET_NAME_DAYS)) + ', computers ' + Days(RetEffective(RET_HWID_DAYS)) +
+    ', visits ' + Days(RetEffective(RET_VISIT_DAYS)) + ' / ' + IntToStr(RetEffective(RET_VISIT_COUNT)) +
+    ', places ' + Days(RetEffective(RET_GEO_DAYS));
+end;
+
+{ why nothing is cut now, in words; '' when the limits apply }
+function RetHoldText: string;
+begin
+  case RetentionHold of
+    HOLD_NOT_READ: Result := 'trimming waits for the first exchange with the shared database in this run';
+    HOLD_PEER: Result := 'trimming paused: server ' + IntToStr(RetHoldServer) + ' has not published its limits ' +
+      '(AntiFake before 2.2.0, or not started since) - nothing is cut until it does or is retired';
+  else
+    Result := '';
+  end;
+end;

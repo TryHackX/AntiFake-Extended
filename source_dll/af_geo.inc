@@ -635,11 +635,24 @@ const
 
 { How many visits an account keeps. VisitKeepCount = 0 ("no limit") is the most any account
   can hold: the file, the journal and the exchange of Engine = mysql carry no more than that,
-  and an account with more used to end the reading of everything after it. }
+  and an account with more used to end the reading of everything after it. 2.2.0: the limit in
+  effect (af_settings.inc), and the most while the cutting is held. }
 function VisitLimit: Integer;
 begin
-  Result := Settings.VisitKeepCount;
+  if RetentionHold <> HOLD_NONE then
+    Result := MAX_VISITS_HARD
+  else
+    Result := RetEffective(RET_VISIT_COUNT);
   if (Result <= 0) or (Result > MAX_VISITS_HARD) then Result := MAX_VISITS_HARD;
+end;
+
+{ the mark of this server in a visit (TVisitEntry.Servers); 0 for a number over 16 }
+function VisitServerBit: Word;
+begin
+  if (Settings.MysqlServerId >= 1) and (Settings.MysqlServerId <= 16) then
+    Result := Word(1 shl (Settings.MysqlServerId - 1))
+  else
+    Result := 0;
 end;
 
 { keeps the Keep newest visits of V (by their start), in the order they had; for a list read
@@ -687,12 +700,13 @@ end;
 { the caller holds ProfilesCritSec }
 procedure TrimVisits(Index: Integer);
 var
-  k, Oldest, Keep: Integer;
+  k, Oldest, Keep, Days: Integer;
   Limit: Double;
 begin
-  if Settings.VisitKeepDays > 0 then
+  if RetentionHold = HOLD_NONE then Days := RetEffective(RET_VISIT_DAYS) else Days := 0;
+  if Days > 0 then
   begin
-    Limit := Now - Settings.VisitKeepDays;
+    Limit := Now - Days;
     for k := High(Profiles[Index].Visits) downto 0 do
       if Profiles[Index].Visits[k].Started < Limit then
       begin
@@ -752,8 +766,9 @@ begin
           (T - (Profiles[Index].Visits[k].Started + Profiles[Index].Visits[k].Seconds / 86400.0) <
            Settings.VisitCooldownMinutes / 1440.0)) then
       begin
-        { the same visit goes on }
+        { the same visit goes on, and this server saw it too }
         Inc(Profiles[Index].Visits[k].Seconds, AddSeconds);
+        Profiles[Index].Visits[k].Servers := Profiles[Index].Visits[k].Servers or VisitServerBit;
         if Conf > 0 then
         begin
           Profiles[Index].Visits[k].Confidence := Conf;
@@ -787,6 +802,7 @@ begin
       if NewIP then Flags := Flags or VF_NEW_IP;
       if NewHwid and (SHwid <> '') then Flags := Flags or VF_NEW_HWID;
       Profiles[Index].Visits[k].Flags := Flags;
+      Profiles[Index].Visits[k].Servers := VisitServerBit;
       SetGeoString(Profiles[Index].Visits[k].IP, SIP);
       SetGeoString(Profiles[Index].Visits[k].Name, SName);
       SetGeoString(Profiles[Index].Visits[k].Hwid, Copy(SHwid, 1, 15));

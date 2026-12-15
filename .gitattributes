@@ -1,0 +1,4 @@
+# The fixtures of the account format (tests/affixture.pas) are compared byte for byte, on
+# Windows and on Linux and by the reader of a website: git keeps them exactly as written,
+# line ends included.
+source_dll/tests/fixtures/** -text

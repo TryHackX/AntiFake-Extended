@@ -457,6 +457,61 @@ end;
 
 { ---------------- the database ---------------- }
 
+{ a long line of /storage over several: the words go on under the text, not under the label }
+procedure SayLabelled(Slot, Color: Integer; const Lab, Text: string);
+var
+  Rest, Line, Head: string;
+  Room, Cut: Integer;
+begin
+  Head := Pad(Lab, 10, 0) + ': ';
+  Room := VIEW_WIDTH - Length(Head);
+  Rest := Text;
+  repeat
+    if Length(Rest) <= Room then
+    begin
+      Line := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Cut := Room + 1;
+      while (Cut > 1) and (Rest[Cut] <> ' ') do Dec(Cut);
+      if Cut <= 1 then Cut := Room + 1;
+      Line := Copy(Rest, 1, Cut - 1);
+      Rest := TrimLeft(Copy(Rest, Cut, MaxInt));
+    end;
+    Say(Slot, Color, Head + Line);
+    Head := StringOfChar(' ', Length(Head));
+  until Rest = '';
+end;
+
+{ 2.2.0, Engine = mysql: the website and the limits in effect (af_web.inc) }
+procedure SayWebState(Slot: Integer);
+var
+  L: TStringList;
+  i, p, q, Color: Integer;
+  Line: string;
+begin
+  L := TStringList.Create;
+  try
+    WebStorageLines(L);
+    for i := 0 to L.Count - 1 do
+    begin
+      Line := L[i];
+      p := Pos('|', Line);
+      q := Pos('|', Copy(Line, p + 1, MaxInt)) + p;
+      if (p <> 2) or (q <= p) then Continue;
+      case Line[1] of
+        'W': Color := CLR_WARN;
+        'D': Color := CLR_DATA;
+      else
+        Color := CLR_MAIN;
+      end;
+      SayLabelled(Slot, Color, Copy(Line, p + 1, q - p - 1), Copy(Line, q + 1, MaxInt));
+    end;
+  finally L.Free; end;
+end;
+
 procedure ViewStorage(Slot: Integer; const What: string);
 var
   Files: TStringList;
@@ -521,6 +576,7 @@ begin
   Say(Slot, CLR_MAIN, Pad('File', 10, 0) + ': ' + CurrentDbPath);
   Say(Slot, CLR_MAIN, Pad('Journal', 10, 0) + ': ' + JournalStatusText);
   Say(Slot, CLR_MAIN, Pad('MySQL', 10, 0) + ': ' + MysqlStatusText);
+  if Settings.MysqlEngine = ENGINE_MYSQL then SayWebState(Slot);
   { BackupHours = 0 means no copies at all, not "every 0 h" }
   if Settings.BackupHours > 0 then
     Say(Slot, CLR_MAIN, Pad('Full write', 10, 0) + ': every ' + IntToStr(Settings.SaveMinutes) +

@@ -19,7 +19,10 @@ uses
 {$I af_steam.inc}
 {$I af_store.inc}
 {$I af_tasks.inc}
+{ 2.2.0: settings.ini changed from a website, and the website beside the shared database }
+{$I af_setedit.inc}
 {$I af_exports.inc}
+{$I af_web.inc}
 
 { ---------------- everything the players see ----------------
 
@@ -57,7 +60,9 @@ exports
   Add_Profile_Time, Update_Other_Time, Update_Other_Time_Value, Find_Profile_By_Name, Find_Profile_By_Steam, Find_Profile_By_HWID,
   Login_Player, Get_Login_Result, Rollback_Profile_Changes,
   Start_Save_Binary, Is_Save_Complete, Is_Save_Error, Is_Save_In_Progress, Cleanup,
-  Get_Result_Item_Similarity, Check_And_Update_Geo, Get_Geo_String, Get_Geo_Join_String, Get_Result_Item_Risk, Get_Result_Top_Locations;
+  Get_Result_Item_Similarity, Check_And_Update_Geo, Get_Geo_String, Get_Geo_Join_String, Get_Result_Item_Risk, Get_Result_Top_Locations,
+  { 2.2.0: the website }
+  Set_Server_Info, Get_Settings_Gen, Get_Settings_Json, Settings_Edit_Preview, Retention_Preview;
 
 var i: Integer;
 
@@ -68,6 +73,7 @@ initialization
   { the library is loaded by the script, on the server's own thread }
   GameThread := GetCurrentThreadId;
   {$IFDEF UNIX}IgnoreBrokenPipes;{$ENDIF}
+  InitCriticalSection(WebCS);
   InitCriticalSection(ProfilesCritSec);
   InitCriticalSection(PendingTimeCS);
   InitCriticalSection(MaintCS);
@@ -186,5 +192,7 @@ finalization
   DoneCriticalSection(NoticeCS);
   DoneCriticalSection(MaintCS);
   DoneCriticalSection(PendingTimeCS);
+  FreeAndNil(GeoForgotten);
+  DoneCriticalSection(WebCS);
 
 end.

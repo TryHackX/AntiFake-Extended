@@ -131,6 +131,16 @@ var
   SharedFileSize: Int64 = 0;
   SharedFileTime: Double = 0;
   SharedDiskAt: QWord = 0;
+  { 2.2.0: one more after every push that went into the database (the exchange thread alone): a
+    decision a website asked for before it is in af_db_verdicts (af_web.inc) }
+  SharedPushNo: Int64 = 0;
+
+{ 2.2.0, af_web.inc: the tables of a website, a new run, and what a website wants done after an
+  exchange - each in its own try/except, so nothing of it ever stops the exchange }
+procedure WebPrepare(C: TMyConnection); forward;
+procedure WebStartRun; forward;
+procedure WebRound(C: TMyConnection); forward;
+procedure WebLastAnswers(C: TMyConnection); forward;
 
 { ---------------- the numbers: here and in the database ---------------- }
 
@@ -345,6 +355,8 @@ begin
         T.Seconds := Remote[k].Seconds + Max(0, Cur[i].Seconds - Base[b].Seconds)
       else if Remote[k].Seconds > T.Seconds then
         T.Seconds := Remote[k].Seconds;
+      { every server that saw it (2.2.0; an older one keeps the bytes it has) }
+      T.Servers := T.Servers or Remote[k].Servers;
     end
     else if VisitAt(Base, T) >= 0 then
       Continue;
@@ -369,7 +381,8 @@ begin
     end;
     Result[j + 1] := T;
   end;
-  { VisitKeepCount = 0 is the most an account can hold, not "no limit" (see VisitLimit) }
+  { VisitKeepCount = 0 is the most an account can hold, not "no limit" (see VisitLimit); 2.2.0:
+    the limit in effect of every server, nothing under the hard limit while the cutting is held }
   j := VisitLimit;
   if n > j then
   begin
@@ -427,6 +440,13 @@ begin
     R.Steam := Cur.Steam
   else
     R.Steam := Remote.Steam;
+  { 2.2.0: nothing is left of the account - no name, Steam account, computer, address or visit,
+    here or in the database (one emptied here: the demo recorder, a rollback of the script) - so
+    it is the empty account of the library, like a row afforget empties: the dates, the times and
+    the Steam data of the database did not come back into it (AF220-01) }
+  if (Length(R.OtherNames) = 0) and (Length(R.OtherSteams) = 0) and (Length(R.OtherHWIDs) = 0) and
+     (Length(R.OtherIPs) = 0) and (Length(R.Visits) = 0) then
+    SharedUnpack('', R);
   Cur := R;
   MarkProfileFirstUsed(Cur);
 end;
@@ -673,6 +693,14 @@ begin
   MyPrepareTable(C, 'af_db_geo', AFS_GEO_COLS, AFS_GEO_KEYS);
   MyPrepareTable(C, 'af_db_meta', AFS_META_COLS, AFS_META_KEYS);
   C.Exec('INSERT IGNORE INTO af_db_meta (name, value) VALUES (''seq'', 0), (''next_profile'', 1)');
+  { 2.2.0: the layout of the accounts in af_db_profiles.data, for a website (2.1.1 never reads
+    this row) }
+  try
+    C.Exec('INSERT IGNORE INTO af_db_meta (name, value) VALUES (''format'', ' + IntToStr(AF_DATA_FORMAT) + ')');
+  except
+  end;
+  { the tables of a website, and a server a website retired that starts again counts again }
+  WebPrepare(C);
 end;
 
 { one profile row: the columns a website reads, and the whole profile }
@@ -1296,6 +1324,7 @@ begin
   end;
 
   { in the database now: memory takes its state }
+  if Pushed then Inc(SharedPushNo);
   if SharedApplyAnswers(Items, Answers) then Linked := True;
   if LaterN > 0 then
   begin
@@ -1398,7 +1427,12 @@ begin
         if Length(PulledG) > 64 then RebuildGeoIndex;
       finally LeaveCriticalSection(GeoCritSec); end;
     end;
+    { 2.2.0: what a website wants, after the exchange and never in its way (af_web.inc) }
+    if Complete and not SharedStopping then WebRound(C);
   end;
+  { 2.2.0: the exchanges of the stop have no round of the website: what this one sent of a
+    website's requests is answered now (af_web.inc, AF220-06) }
+  if Pushed and (SharedStopping or not Pull) then WebLastAnswers(C);
   DropMysqlConnection(C);
 
   EnterCriticalSection(SharedCS);
@@ -1828,6 +1862,8 @@ begin
   Note := '';
   Queued := False;
   SharedStopping := False;
+  { a new run: the other servers are read again before anything is cut (af_web.inc) }
+  WebStartRun;
   EnterCriticalSection(SharedCS);
   try
     SharedPath := FilePath;

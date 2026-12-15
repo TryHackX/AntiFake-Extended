@@ -324,6 +324,10 @@ begin
   C.Exec('DROP TABLE IF EXISTS af_db_verdicts');
   C.Exec('DROP TABLE IF EXISTS af_db_geo');
   C.Exec('DROP TABLE IF EXISTS af_db_meta');
+  { 2.2.0: the tables of a website; the limits a website set for every server would count }
+  C.Exec('DROP TABLE IF EXISTS af_web_servers');
+  C.Exec('DROP TABLE IF EXISTS af_web_requests');
+  C.Exec('DROP TABLE IF EXISTS af_web_shared');
 end;
 
 procedure Tidy;

@@ -69,6 +69,11 @@ const
   DEF_MAX_ADDRESSES = 50;
   DEF_PROFILE_DAYS = 0;
   DEF_SAVE_MINUTES = 15;
+  { [Website]: a request may not keep data for 1 ... this - 1 days (0, for ever, is allowed) }
+  DEF_WEB_RETENTION_FLOOR = 30;
+  { the layout of an account in af_db_profiles.data (af_db_meta 'format', for a website): the
+    record of the database file, BINARY_VERSION }
+  AF_DATA_FORMAT = 6;
   DEF_RESULTS_PER_PAGE = 10;
   DEF_TASK_TIMEOUT_SECONDS = 30;
   DEF_LOCATE_TIMEOUT_SECONDS = 30;
@@ -83,7 +88,7 @@ const
 
   VISITS_MAGIC = $53545356;   { "VSTS": the visit section at the end of the database }
   DEF_ACTIVE_DAYS = 30;
-  AF_VERSION = '2.1.1';
+  AF_VERSION = '2.2.0';
   { where the data lives (Engine in settings.ini) }
   ENGINE_BIN = 0;      { local: the file alone }
   ENGINE_MIRROR = 1;   { the file, with a copy of it in the database for a website, read back at
@@ -208,7 +213,11 @@ type
     CountryCode: array[0..3] of Char;
     Confidence: Byte;      { 0-100: how sure the location is }
     Flags: Byte;           { see VF_ below }
-    Filler: Word;
+    { 2.2.0: which game servers saw this visit, bit 1 shl (MysqlServerId - 1) for the servers
+      1-16 (the two bytes that used to be filler: the size and the place of every field stay as
+      they were). 0 = not known: a visit of an older version, of a server numbered over 16, or
+      one read back from the copy of Engine = mirror, which has no column for it. }
+    Servers: Word;
   end;
   TVisitArray = array of TVisitEntry;
 
@@ -339,6 +348,13 @@ type
     PlayerCommands: Boolean;
     ChatCommands: Boolean;
     DatabaseFile: string;
+    { [Website], 2.2.0: the state this server publishes for a website (af_web_servers), and
+      whether the website may change settings.ini and write the decisions of the admins
+      (af_web_requests). Read only at start; never changed from the website. }
+    WebState: Boolean;
+    WebSettings: Boolean;
+    WebVerdicts: Boolean;
+    WebRetentionFloor: Integer;   { days a request may not go under (1 ... floor - 1 refused) }
     Loaded: Boolean;
     Message: string;
   end;

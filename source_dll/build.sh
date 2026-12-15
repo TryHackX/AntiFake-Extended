@@ -56,7 +56,7 @@ mkdir -p "$OUT"
 probe=build/probe.$$
 mkdir -p "$probe"
 printf 'library probe;\nuses cthreads, BaseUnix, Unix, %s;\nbegin\nend.\n' \
-  'SysUtils, Classes, Math, DateUtils, Process, fphttpclient, fpjson, jsonparser, sockets, ssockets, sha1, base64' \
+  'SysUtils, Classes, Math, DateUtils, Process, fphttpclient, fpjson, jsonparser, sockets, ssockets, crc, base64' \
   > "$probe/probe.pas"
 if ! log=$("$FPC" -Pi386 -Tlinux ${UNITPATH:+"$UNITPATH"} -FU"$probe" -FE"$probe" "$probe/probe.pas" 2>&1); then
   rm -rf "$probe"

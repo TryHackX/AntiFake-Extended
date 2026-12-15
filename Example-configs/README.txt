@@ -1,5 +1,5 @@
-AntiFake Extended 2.0 - example settings
-========================================
+AntiFake Extended 2.2.0 - example settings
+==========================================
 
 Ready settings for the usual kinds of server. AntiFake does not depend on the game mode, so these
 go by what the players of a server may see and by how much the server keeps. Each file is the
@@ -75,7 +75,7 @@ How to use one
    antifake.pas.
 3. Fill in what is yours (below).
 4. /recompile, or restart the server (restart it for several-servers-mysql.ini). The console
-   says "version 2.0, settings read (0 out of range, 0 unknown)"; any other number means that
+   says "version 2.2.0, settings read (0 out of range, 0 unknown)"; any other number means that
    many lines were not used and keep their built-in value.
 
 
@@ -92,6 +92,11 @@ What you still fill in
     MysqlDatabase, MysqlUser, MysqlPassword (CHANGE_ME is only a placeholder) and MysqlServerId
     (every server its own number). The database must exist; AntiFake makes the tables. README.md,
     "MySQL", says more.
+
+[Website]
+    Every example leaves a website out: WebSettings = 0 and WebVerdicts = 0. Switch them on only
+    with Engine = mysql, a database on the machine of the game servers (or behind a VPN or a
+    tunnel) and a website account that may only add requests. README.md, "A website", says more.
 
 Never publish a settings.ini with your passwords in it.
 

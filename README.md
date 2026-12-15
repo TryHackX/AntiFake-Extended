@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.1.1
+# AntiFake Extended System Advanced 2.2.0
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -20,12 +20,14 @@ and does not get in its way.
 7. [Accounts that look like one person](#accounts-that-look-like-one-person)
 8. [The database](#the-database)
 9. [MySQL](#mysql)
-10. [Colours](#colours)
-11. [Every setting](#every-setting)
-12. [Building from source](#building-from-source)
-13. [Troubleshooting](#troubleshooting)
-14. [Changes in 2.1.1](#changes-in-211)
-15. [Changes in 2.1](#changes-in-21)
+10. [A website](#a-website)
+11. [Colours](#colours)
+12. [Every setting](#every-setting)
+13. [Building from source](#building-from-source)
+14. [Troubleshooting](#troubleshooting)
+15. [Changes in 2.2.0](#changes-in-220)
+16. [Changes in 2.1.1](#changes-in-211)
+17. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -95,7 +97,7 @@ password that contains ` ;` itself goes in double quotes (`MysqlPassword` and `S
 lose them; any other value keeps quotes as they are). `SteamApiKey` belongs only in the
 server's own `settings.ini`; never publish it, or the file with it still in there.
 
-At start, the console gets a line like `version 2.1.1, settings read (N out of range, N
+At start, the console gets a line like `version 2.2.0, settings read (N out of range, N
 unknown)`: how many settings.ini lines were outside their range and kept their default, and
 how many were not recognised.
 
@@ -297,11 +299,29 @@ there and what the join wrote into the first one is taken out again (a "correcti
 console). Each account keeps its names, Steam accounts, computers and addresses, each with its
 logins, play time and first and last use, and its visits.
 
+**The demo recorder.** A server with `AutoRecord = 1` in `server.ini` records its demos through a
+player of its own, "DEMO", that Soldat counts as human: it has no computer, the address 0.0.0.0
+and the Steam id of the server, which changes with every start. Since 2.2.0 it never gets an
+account (before, it got a new one at every start). The cleanup empties the accounts it got - and
+those a server of 2.1.1 on the same database still makes - but only an account where all of this
+holds: every address is 0.0.0.0 and every visit came from there without a computer, it has no
+computer, no time played (the recorder only watches), no decision of an admin, and no Steam id
+another account has too. The name is not looked at. With `Engine = mysql` the emptied account
+goes into the database like any change - as the empty account of the library, the row `afforget`
+leaves too: 341 zero bytes, no name, no Steam account, no last game - and from there to every
+server, also while the cutting is held; the report of the cleanup counts them (`N account(s) of
+the demo recorder emptied`). The rule trusts that no real client comes with the address 0.0.0.0
+and no computer: one that did would pass unchecked, like the recorder. A server has one recorder,
+so when a second slot matches the rule at the same time the console and the log say so
+(`warning: 2 players have the address 0.0.0.0 and no computer, like the demo recorder ...`);
+look at that slot.
+
 Every join is written into the account: when it started, how long it lasted, the name, the
 computer, the address, the country, and how sure that location is. Joining and leaving in a
 loop does not make new rows: a visit from the same address is extended for
 `VisitCooldownMinutes` (10). An account keeps `VisitKeepCount` (50) visits, not older than
-`VisitKeepDays` (365); `VisitKeepCount = 0` means the most an account can keep, 200.
+`VisitKeepDays` (365); `VisitKeepCount = 0` means the most an account can keep, 200. With
+`Engine = mysql` these are the limits in effect of every server ([A website](#a-website)).
 
 **How sure the location is**, 0-100, starts at 100 and loses:
 
@@ -414,7 +434,7 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
 - **While it loads.** Every command except `/antifake` (or `!antifake`) answers "The database
   is still being read; try again in a moment." until the database has been read.
 - **A `/recompile` while people are playing** tells the admins in the game, the console and the
-  log once the database has been read again: `AntiFake Extended 2.1.1: script compiled, database
+  log once the database has been read again: `AntiFake Extended 2.2.0: script compiled, database
   N accounts loaded in X ms` (or `..., but the database could not be read`).
 - **A journal.** Every `JournalSeconds` (10) whatever changed - logins, play time, visits, what
   Steam said - is appended to `nickreg/antifake.jrn`, so a server that is killed loses seconds instead
@@ -438,7 +458,9 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
   only after that write: until then it is the only copy of those changes on disk.
   Without the journal (`JournalSeconds = 0`), or with a journal that is full, the whole
   database is written then.
-- **The daily cleanup** (`[Retention]`) runs a minute after the start and then once a day.
+- **The daily cleanup** (`[Retention]`) runs a minute after the start and then once a day
+  (with `Engine = mysql`: after the first exchange of the run, with the limits in effect of
+  every server - [A website](#a-website)), and empties the accounts of the demo recorder.
   It and the full write run on threads of their own and take the accounts one at a time: a
   player who joins meanwhile waits for one account, not for all of them. `ProfileDays` empties
   an account nobody has played on for that long: its number is kept, but its names, computers,
@@ -558,9 +580,63 @@ on each server until their next start.
   account of every server is here already. `/storage` shows the exchanges and the last problem.
 - **Tables:** `af_db_profiles` (`id`, `name`, `steam`, `computer`, `address`, `last_played` and
   `time_played` for a website; the whole account in `data`), `af_db_verdicts`, `af_db_geo` and
-  `af_db_meta`.
+  `af_db_meta` (since 2.2.0 also with `format` and `retired_<id>`); for a website
+  `af_web_servers`, `af_web_requests` and `af_web_shared` ([A website](#a-website)).
 - `source_dll/tests/afshared.pas` runs two servers in one process against a database of your
-  own, a restart without the database and a file that cannot be read included.
+  own, a restart without the database and a file that cannot be read included;
+  `source_dll/tests/afweb.pas` adds a website, a server of 2.1.1 and forgetting an account.
+
+### Forgetting an account
+
+For a player who asks for their data to be removed, with `Engine = mysql` (the tool comes with
+2.2.0; the SQL below works for 2.1.1 as well):
+
+1. Find the account: its number in the game (`#N`, `/statusa <name>`).
+2. Take a dump of the database.
+3. Stop every game server the ordinary way, with the database running: each sends its last
+   changes then. A server that stopped with a change of that account it had not sent sends it at
+   its next start - then do step 4 again.
+4. `afforget --settings scripts/AntiFake-Extended/settings.ini --account N --dry-run` says what
+   it would do, and without `--dry-run` does it, in one transaction: the row of the account becomes
+   the empty account of the library (no name, Steam account, computer, address, visit or Steam
+   data), every decision of an admin about it is taken back at the time of the database, and both
+   get the next number of the database. The password is never printed. It refuses while a game
+   server may still run: one seen in `af_web_servers` or one that changed accounts in the last 10
+   minutes (both by the clock of the database; a server whose clock is behind the database's is not
+   seen by the second), and one that joined the database but publishes nothing - a server before
+   2.2.0, whose running the database cannot show. With every server stopped, wait the 10 minutes
+   or repeat with `--force`; on a database of 2.1.1 servers only, `--force` is always needed. The
+   tool is built in `source_dll` with
+   `fpc -Mobjfpc -Sh -O2 -Fu. -Fi. -FUbuild/tools -FEbuild/tools tools/afforget.pas`; on Linux i386
+   add `-Pi386 -Tlinux` (and `"-Fu$FPCUNITS/*"` where `build.sh` needs `FPCUNITS`) and, with glibc
+   2.34 or newer, `-k--defsym=__libc_csu_init=0 -k--defsym=__libc_csu_fini=0` (the start code of
+   FPC 3.2.2 names two functions newer glibc no longer has). By hand, as the owner of the database
+   (`:id` is N + 1):
+
+```sql
+START TRANSACTION;
+SELECT value INTO @seq FROM af_db_meta WHERE name = 'seq' FOR UPDATE;
+UPDATE af_db_profiles
+   SET data = UNHEX(REPEAT('00', 341)), name = '', steam = NULL, computer = '', address = '',
+       last_played = NULL, time_played = 0, version = version + 1, seq = @seq + 1,
+       updated_by = 0, updated_at = NOW()
+ WHERE id = :id;
+UPDATE af_db_verdicts
+   SET verdict = 0, decided_by = 'forget', seq = @seq + 1, updated_by = 0,
+       decided = GREATEST(decided + 1e0 / 86400, TIMESTAMPDIFF(SECOND, '1899-12-30', NOW()) / 86400e0)
+ WHERE a = :id OR b = :id;
+UPDATE af_db_meta SET value = @seq + 1 WHERE name = 'seq';
+COMMIT;
+```
+
+   A decision is taken back as a decision of now: every server sends the decisions of its file
+   again at its next start, and of two with the same time the one sent last stays - a decision
+   taken back at its old time would come back.
+5. Start the servers. Each reads the database as it is: `/statusa #N` shows an empty account. Its
+   number is never given to anybody else; the player gets a new account at the next join.
+6. What is left: the copies of every server (`nickreg/backup/antifake-*.dat`) until they are
+   rotated (`BackupKeep`) or deleted, the dumps of the database until they expire, and the places
+   of the addresses in `af_db_geo`, which name nobody and go after `GeoKeepDays`.
 
 ### Both
 
@@ -612,6 +688,142 @@ or MySQL 5.7.
 
 ---
 
+## A website
+
+With `Engine = mysql`, AntiFake 2.2.0 works with a website beside the shared database (ZitroStats
+has one): every game server publishes its state and takes the requests a website leaves for it.
+The website never writes an account or a decision itself - it reads, and asks; the game server
+checks every request as it would check its own `settings.ini` or an admin's `/multiset`.
+
+```ini
+[Website]
+WebState = 1                  ; publish the name, the port, settings.ini (no secrets), a status
+WebSettings = 0               ; 1 = a website may change the 33 settings of its list
+WebVerdicts = 0               ; 1 = a website may decide about two accounts
+WebRetentionFloor = 30        ; how long data is kept: 0 or at least this many days (1-3650)
+```
+
+**What a server publishes** (`af_web_servers`, one row per `MysqlServerId`): its version, the
+layout of an account (`data_format`), `MysqlCodepage`, when it started and when it was seen last
+(by the clock of the database), and how long it keeps the data (`retention`). With
+`WebState = 1` also its name and port, `settings.ini` as JSON - the hash of the file, every
+setting a website may change with its range, built-in value and value, the rest only to show,
+`[Website]` twice (`website` as the file says it, `website_in_use` as the server uses it: a change
+of `[Website]` needs a new start, and a request is held to the floor in use), and `MysqlUser`,
+`MysqlPassword` and `SteamApiKey` only as "set" or "not set" - and a short status
+(accounts, exchanges, requests, the limits in effect). The whole row goes in at the start and
+after every change, then `seen_at` and the status every 30 seconds. `WebState = 0` publishes only
+what the other game servers need: the version, the limits and when it was seen.
+
+**Requests** (`af_web_requests`). A website adds a row; the server it names (`server_id`, or 0
+for any one server that may do it) takes it at its next exchange, checks it and answers in the
+same row: `done: ...`, `refused: ...` with the reason, `failed: ...`, or `unknown: ...` for one a
+server took and stopped before it answered (an answer the database did not take is written again
+at every exchange, and a decision taken just before a stop is answered by the last exchange of
+the stop). A request no server took within an hour is refused as expired - one for a server that
+has not been seen for an hour (stopped, retired, before 2.2.0, a number no server has) by any
+other server of 2.2.0: `refused: expired: game server N does not answer`. Every request is in
+`logs/antifake/antifake.log` with the name of the admin (`web:<name>`); a change of
+`settings.ini` is told to the admins in the game as well.
+
+| `kind` | What it does | Taken by |
+| :-- | :-- | :-- |
+| `settings` | changes settings of one server: a line `Section.Key=value` each (`Section.Key` alone: back to the built-in value), with the hash of the file the website showed | that server, with `WebSettings = 1` |
+| `shared` | how long every server keeps the data: `AddressDays`, `MaxAddresses`, `NameDays`, `HwidDays`, `VisitKeepDays`, `VisitKeepCount`, `GeoKeepDays`; `forget=Section.Key` takes such a value back | a server with `WebSettings = 1` |
+| `verdict` | `a=<row>;b=<row>;verdict=same\|family\|ignore\|clear` - rows of the database, the number in the game + 1; answered once the decision is in the database | a server with `WebVerdicts = 1` that knows both accounts |
+| `retire` | `server=<MysqlServerId>`: a server that is gone stops counting for the limits | a server with `WebSettings = 1` |
+
+A change of `settings.ini`: the server reads the file again and compares the hash, checks every
+value the way the file is read (the list of 33 settings, the ranges, the floor), keeps the old
+file in the backup folder (`antifake-settings-<date>-<time>-<number>.ini`, the newest 20), puts
+the new one in place of the old in one step, and uses the new values at once - no `/recompile`.
+Comments, the order of the lines and their ends stay as they were. At most 30 changes and 300
+decisions an hour, 16 KB a request. Nothing else of `settings.ini` - the database, the commands,
+the colours, the Steam key, `[Website]` itself - can be changed from a website. A value of the
+list changed in the file by hand since the start comes into use with the next change from the
+website; the log and the admins are told which (`... are in use as well: ...`).
+
+- **The rights of the file.** On Linux the new file gets the rights and the group of the old one,
+  and its owner where the game may give it: a file `root:soldat 640` becomes `soldat:soldat 640`,
+  since only root may give a file away (the group stays, or nothing is written). On Windows the
+  new file gets the rights of its folder. A `settings.ini` that is a link becomes a file of its
+  own. Keep the file and its folder writable for the game only.
+- **The copies are secrets.** Each copy is the whole old file, with `MysqlPassword` and
+  `SteamApiKey`: on Linux only their owner may read them (600), on Windows they have the rights
+  of the backup folder. Keep `nickreg/backup` where nobody else can read it, leave it out of what
+  you share, and delete the copies after a password or the key changes.
+
+**The limits in effect.** What the cleanup of one server throws away goes on every server, so with
+`Engine = mysql` no server cuts by its own `settings.ini` alone. For each of the seven settings
+above the server takes the value that keeps the most - 0 (for ever, or no limit) wins, otherwise
+the larger number; `VisitKeepCount = 0` counts as 200 - from its own file, from every other
+server that joined the database and published its limits, and from the values a website set for
+every server. A longer limit on one server is in effect on all of them at once; a shorter one only
+once every server has it. A server that joined but published nothing - a server of 2.1.1, or one
+that has not started with 2.2.0 yet - holds every cut until it does or is retired; so does one
+whose row went quiet for 5 minutes while it still changes accounts a minute later (it went back
+to an older version: the limits it left are not its own any more). The first cleanup of a run
+waits for the first exchange with the database, and a run without the database cuts nothing.
+**A server of 2.1.1 cuts by its own `settings.ini` all the same**, and what it cuts goes to every
+server: the limits in effect only hold the servers of 2.2.0 back. While one runs, give its file
+the longest values of all; better, bring every server of a database to 2.2.0 at once.
+`/storage` says what is in effect, or why nothing is cut. A value a website set for
+every server (`af_web_shared`) is written into the `settings.ini` of every server with
+`WebSettings = 1` at its next exchange - also of one that was off for a week, or came back with an
+old file; a server with `WebSettings = 0` keeps its file, and the limits in effect protect the data
+all the same.
+
+**Retiring a server.** A server that is gone for good would hold every shorter limit for ever. A
+`retire` request takes it out of the count - only a server that joined, has not been seen for 7
+days and has not changed an account for 7 days. One that starts again counts again by itself (if
+the first try fails, at every exchange until it works). **Retire only a server you know is
+stopped:** a server of 2.1.1 publishes nothing, so one that runs while nobody plays on it for 7
+days looks gone - retired, it no longer holds the cuts of the others back, and the longer limits
+of its file are not protected. A server that goes back to 2.1.1 leaves the row of its last run
+behind: delete it, `DELETE FROM af_web_servers WHERE server_id = N`, and the others hold their
+cuts at once, not only once it has changed accounts.
+Without the delete, the others go only by what they see while they run: one of 2.2.0 that
+restarts starts watching again from scratch, and its first cleanup may still cut by the limits of
+that old row. Rarely, a server that could not finish an exchange for a few minutes holds its cuts
+after another one stopped normally (its log then asks whether that one runs a version before 2.2.0
+again); a restart of either ends it.
+
+**The mark of the server in a visit.** A visit keeps which servers saw it (`MysqlServerId` 1-16,
+one bit each) in two bytes the record of a visit had free: the file, the journal and the
+database keep their layout, and 2.1.1 reads them as before. `mirror` has no column for it, and a
+visit a server of 2.1.1 went on with may lack the bit of that server.
+
+**Switch on `WebSettings` and `WebVerdicts` only where nobody else can reach the database.** The
+connection has no TLS (see MySQL): only with the database on the machine of the game servers, or
+behind a VPN or an SSH tunnel. Whoever can add a row to `af_web_requests` - the website, or
+somebody who took over an account of it - can, with `WebSettings = 1`, shorten how long every
+server keeps the data down to the floor (once every server has the value, the next cleanup
+deletes what is older, for good), switch the look-ups of `[Geo]` on (the addresses go to
+ip-api.com), let every player see the links and the visits of the others (`PlayerMulti`,
+`PlayerVisitsOf`, `PlayerProfiles`, `PlayerSearch` = `all`) and retire a server; with
+`WebVerdicts = 1` decide about 300 pairs of accounts an hour (`ignore` hides a pair from
+`/multi`); and fill the table with requests (each exchange looks at 20 and expires at most 1000
+old ones, but sorts every open one). So: leave both at 0 unless you need them; set
+`WebRetentionFloor` to the shortest time you would ever accept (365 keeps a year whatever the
+website asks); let only the admins of the game into the panel, and ask for the password again
+before a value for every server or a retirement; read the log (`website: web:<name> ...`), where
+every request is; and take a change back from the copy in the backup folder. Give the website an
+account of its own that reads the state and adds requests, never the account of the game
+servers:
+
+```sql
+GRANT SELECT ON soldat_antifake.af_web_servers TO 'website'@'localhost';
+GRANT SELECT ON soldat_antifake.af_web_shared TO 'website'@'localhost';
+GRANT SELECT, INSERT ON soldat_antifake.af_web_requests TO 'website'@'localhost';
+```
+
+The tables are made by the first game server of 2.2.0 that starts (its account already may:
+`CREATE`, `INDEX`, `ALTER`); the rights can be given only after that. A website that also shows the
+accounts reads `af_db_profiles`, `af_db_verdicts`, `af_db_geo` and `af_db_meta` with an account
+that may only read them; the row `format` of `af_db_meta` (6) says which layout `data` has.
+
+---
+
 ## Colours
 
 Every colour AntiFake writes is a setting, so the output can match the rest of your server.
@@ -650,6 +862,7 @@ Write all six digits: `FFF` is read as `000FFF`, a dark blue.
 | `[Steam]` | the Steam Web API |
 | `[MySQL]` | the engine: the file alone, a copy in MySQL, or one database for every server |
 | `[Retention]` | how long the data is kept |
+| `[Website]` | a website beside the shared database: what a server publishes, and whether it takes changes and decisions |
 
 ---
 
@@ -690,9 +903,16 @@ its error handling the way Windows catches it: it ends the server. Please report
 last lines of `logs/antifake/trace.log` (`[Diagnostics] Trace = 1`).
 
 The programs in `source_dll/tests` test the library without a game server: `aftest`,
-`afstress`, `afconv`, `aflint` and `afexamples` on their own, `afmysql` (the mirror) and
-`afshared` (two servers on one database) against a MySQL or MariaDB of your own. They build into
-`build/test`; the top of each file says how to build and run it.
+`afstress`, `afconv`, `aflint` and `afexamples` on their own, `afcore` on its own on Windows
+and Linux alike, `afmysql` (the mirror), `afshared` (two servers on one database) and `afweb`
+(a website) against a MySQL or MariaDB of your own. `affixture` writes the fixtures of the
+account format into `source_dll/tests/fixtures`: made-up accounts and places as the database
+holds them, each with every field described, and the answers of the functions that compare
+names and accounts and convert code pages - for a reader of the records in another language,
+the same bytes on Windows and Linux. They build into `build/test`; the top of each file says
+how to build and run it. `source_dll/tools/afforget.pas` is the tool of
+[Forgetting an account](#forgetting-an-account). On Linux i386 the SHA-1 of the MySQL login
+comes from `mwp_sha1.pp`, the SHA-1 unit of the FPC packages in plain Pascal (`COPYING.FPC`).
 
 ---
 
@@ -729,6 +949,15 @@ speak (MariaDB's `ed25519`). `ALTER USER ... IDENTIFIED WITH mysql_native_passwo
 **MySQL: the login is refused although the password is right.** The user or the server insists
 on TLS (`REQUIRE SSL`, `require_secure_transport`); AntiFake connects without it.
 
+**`/storage`: "trimming paused: server N has not published its limits".** Server N joined the
+shared database but runs AntiFake before 2.2.0, or has not started since, or went back to an
+older version (the log says `server N changes accounts but has not published its limits`):
+nothing is cut until it publishes its limits. Bring it to 2.2.0 and start it, or - if it is gone
+for good and stopped - retire it ([A website](#a-website)).
+
+**"cleanup: waits for the first exchange with the shared database".** With `Engine = mysql` the
+cleanup runs only after this run has reached the database once; `/storage` shows why it has not.
+
 **A table is wider than the console.** The game console shows far more than a player can type.
 Every table AntiFake draws, `/multi` included, is 100 characters wide: a column of names is as
 wide as the longest name on the list, up to 24 characters; a list of names (`/multi top`) or the
@@ -738,6 +967,45 @@ still be wider - a long place, provider or host name - is cut at 98 characters a
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
 
 ---
+
+## Changes in 2.2.0
+
+`antifake.pas`, the library and `settings.ini` go together (the script asks the library two new
+things). The database file, the journal, the record of an account and the exchange of the shared
+database keep their layout: servers of 2.1.1 and of 2.2.0 work on one database, and the ones of
+2.2.0 hold their cuts until the 2.1.1 ones publish their limits or are retired. A server of 2.1.1
+still cuts by its own `settings.ini`, for every server: bring the servers of one database to
+2.2.0 together, or give the 2.1.1 ones the longest values meanwhile. A server taken back to 2.1.1
+leaves its row in `af_web_servers`; delete it ([A website](#a-website)).
+
+- **A website** (`[Website]`; tables `af_web_servers`, `af_web_requests`, `af_web_shared`;
+  `Engine = mysql` only): the state of every server, changes of `settings.ini` that are in use at
+  once, decisions about two accounts, values every server takes, retiring a server that is gone.
+  Only the state is on by default (`WebState = 1`, `WebSettings = 0`, `WebVerdicts = 0`). See
+  [A website](#a-website), also for why changes and decisions belong only behind a VPN or a tunnel.
+- **The limits in effect** with `Engine = mysql`: no server of 2.2.0 cuts more than the one that
+  keeps the most; the first cleanup of a run waits for the first exchange with the database;
+  nothing is cut while a server of the database has not published its limits. This is the one
+  thing existing code does differently, and it only ever keeps more. `/storage` shows what is in
+  effect.
+- **The demo recorder** of a server (`AutoRecord = 1`) no longer becomes a new account at every
+  start; the cleanup empties the accounts it got ([Visits](#visits-and-where-people-play-from)).
+- **Places** with `Engine = mysql`: a place nobody looked up for `GeoKeepDays` goes out of
+  `af_db_geo` as well, unless another server looked it up since.
+- **The mark of the server** in a visit, in two bytes the record had free.
+- **`af_db_meta`** gets the rows `format` (6, the layout of an account) and `retired_<id>`.
+- **Forgetting an account:** `source_dll/tools/afforget.pas` and the steps under
+  [Forgetting an account](#forgetting-an-account).
+- **The MySQL login from Linux:** the fix the Linux library of the servers has had since
+  2026-11-28 is in the source now. On Linux i386 the SHA-1 of the login comes from
+  `source_dll/mwp_sha1.pp` - the SHA-1 unit of the FPC packages in its plain Pascal form (licence:
+  `COPYING.FPC`) - instead of the i386 assembler form of the `sha1` package, and the second hash of
+  `mysql_native_password` is taken from the bytes of the first. `build.sh` no longer asks for the
+  `sha1` package.
+- **Tests:** `afcore` (settings, changes of the file, the limits in effect, the recorder - on
+  Windows and Linux alike), `afweb` (a website against a database of your own, a server of
+  2.1.1 on the same database included) and `affixture` with the fixtures of the account format
+  in `source_dll/tests/fixtures`.
 
 ## Changes in 2.1.1
 

@@ -1,7 +1,7 @@
 unit Antifake;
 
 { =========================================================================================
-  AntiFake Extended System Advanced 2.1.1 - the script side.
+  AntiFake Extended System Advanced 2.2.0 - the script side.
 
   Everything that thinks is in antifake_dll: the profiles, the searching, the visits, the
   Steam lookups, the multi-account score, the storage and every table that is drawn.
@@ -157,10 +157,16 @@ external {$IFDEF WIN32} 'Multi_Notice@scripts/AntiFake-Extended/antifake_dll.dll
 procedure DLL_Log_Line(Text: PChar);
 external {$IFDEF WIN32} 'Log_Line@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Log_Line@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
+procedure DLL_Set_Server_Info(Name: PChar; Port: Integer);
+external {$IFDEF WIN32} 'Set_Server_Info@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Set_Server_Info@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
+function DLL_Get_Settings_Gen(): Integer;
+external {$IFDEF WIN32} 'Get_Settings_Gen@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Get_Settings_Gen@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
 implementation
 
 const
-  AF_VERSION = '2.1.1';
+  AF_VERSION = '2.2.0';
   INI_FILE = 'scripts/AntiFake-Extended/settings.ini';
   DB_FILE_CONST = 'nickreg/antifake.dat';
   CMD_PREFIX = '/';
@@ -208,6 +214,8 @@ var
     OnSteamAuth both come for one join }
   PlayerSteam: array[1..32] of string;
   PlayerNoticeFor: array[1..32] of Integer;
+  { 2.2.0: the slot was looked at as the demo recorder since it joined (NoteDemoRecorder) }
+  PlayerDemoNoted: array[1..32] of Boolean;
   { the next slot of the minute's time update, and of the logins after the load (0 = none) }
   MinuteNext, LoginNext: Integer;
   { the logins after the load: those players are not announced as if they had just joined }
@@ -246,6 +254,10 @@ var
   MYSQL_ENGINE: Integer;   { 0 = local: the file only, 1 = mirror: the file with a copy in MySQL, 2 = mysql: one database for every server }
   { the colours of [Colors] in settings.ini, the ones the library writes its own lines in }
   COLOR_INFO, COLOR_WARN, COLOR_GOOD: Integer;
+  { 2.2.0: a website may change settings.ini, and the library puts the new values in use at once;
+    this number grows with every such change, and the few values the script keeps itself are
+    read again }
+  SETTINGS_GEN: Integer;
 
 { ---------------- talking to a player ---------------- }
 
@@ -392,6 +404,34 @@ begin
   Line := DLL_Multi_Notice(PlayerProfile[ID], PChar(Players[ID].Name));
 end;
 
+{ The demo recorder of the server (AutoRecord = 1 in server.ini) sits in a slot of its own, as
+  "DEMO". Soldat counts it as human, so the bot test lets it through, and like a bot it has the
+  Steam id of the server, which changes with every start: logged in, it became a new account at
+  every start. It has no computer and the address 0.0.0.0, which no real client joins from -
+  that is what tells it, not the name. }
+function IsDemoRecorder(ID: Integer): Boolean;
+begin
+  Result := (Players[ID].IP = '0.0.0.0') and (Players[ID].HWID = '');
+end;
+
+{ A server has one demo recorder. A second slot the rule above leaves out at the same time is a
+  player AntiFake does not see (a connection with the address 0.0.0.0 and no computer): the
+  console and the log say so, once for each slot after it joined. }
+procedure NoteDemoRecorder(ID: Integer);
+var
+  i, n: Integer;
+begin
+  if PlayerDemoNoted[ID] then Exit;
+  PlayerDemoNoted[ID] := True;
+  n := 0;
+  for i := 1 to 32 do
+    if Players[i].Active then
+      if Players[i].Human and IsDemoRecorder(i) then n := n + 1;
+  if n > 1 then
+    LogNote('warning: ' + IntToStr(n) + ' players have the address 0.0.0.0 and no computer, like the demo ' +
+      'recorder - slot ' + IntToStr(ID) + ' "' + Players[ID].Name + '" too: AntiFake does not check them');
+end;
+
 procedure ProcessLogin(ID: Byte);
 var
   SteamStr, OldName: string;
@@ -402,6 +442,13 @@ begin
   { bots have no computer and no address of their own, and Soldat gives them the Steam id
     of the server, which changes with every start }
   if not Players[ID].Human then Exit;
+  { every login comes here - the join, the answer of Steam, the players found at the start,
+    a nick changed in the game - and the demo recorder never gets an account }
+  if IsDemoRecorder(ID) then
+  begin
+    NoteDemoRecorder(ID);
+    Exit;
+  end;
 
   if USE_GEODATA and (PlayerJoinTime[ID] = 0) then
   begin
@@ -683,6 +730,7 @@ begin
     its name, address and computer would be somebody else's }
   if not Players[ID].Active then Exit;
   if not Players[ID].Human then Exit;
+  if IsDemoRecorder(ID) then Exit;
   { OnJoin may have logged the player in with this Steam id already }
   SteamStr := Players[ID].SteamIDString;
   if (SteamStr = 'S0') or (SteamStr = '0') then SteamStr := '';
@@ -733,6 +781,7 @@ begin
   PlayerTaskTimer[ID] := 0;
   PlayerSteam[ID] := '';
   PlayerNoticeFor[ID] := -1;
+  PlayerDemoNoted[ID] := False;
   PendingCmd[ID] := '';
   PendingParams[ID] := '';
   PendingCmd2[ID] := '';
@@ -876,7 +925,7 @@ begin
       LoginNext := LoginNext + 1;
       if PlayerProfile[i] < 0 then
         if Players[i].Active then
-          if Players[i].Human then
+          if Players[i].Human and not IsDemoRecorder(i) then
           begin
             n := n + 1;
             QuietLogin := True;
@@ -889,6 +938,19 @@ begin
 
   if STEAM_ENABLED then
     if Ticks mod 60 = 0 then DLL_Steam_Tick();
+
+  { settings a website changed are in use in the library already; the two the script keeps
+    itself follow them within a second }
+  if Ticks mod 60 = 30 then
+  begin
+    k := DLL_Get_Settings_Gen();
+    if k <> SETTINGS_GEN then
+    begin
+      SETTINGS_GEN := k;
+      Note := 'geoenabled';           USE_GEODATA := DLL_Get_Setting_Int(PChar(Note)) = 1;
+      Note := 'multiaccountnotice';   MULTI_NOTICE := DLL_Get_Setting_Int(PChar(Note)) = 1;
+    end;
+  end;
 
   { what changed goes into the journal }
   if JOURNAL_SECONDS > 0 then
@@ -1106,6 +1168,10 @@ begin
     if Ok then Note := 'settings read from settings.ini'
     else Note := 'no settings.ini, using the built-in values';
   LogNote('version ' + AF_VERSION + ', ' + Note);
+  SETTINGS_GEN := DLL_Get_Settings_Gen();
+  { the name and the port of this server, for a website beside the shared database }
+  Path := Game.ServerName;
+  DLL_Set_Server_Info(PChar(Path), Game.ServerPort);
 end;
 
 procedure ScriptDecl();
@@ -1135,9 +1201,10 @@ begin
   AnnounceLoad := False;
   for i := 1 to 32 do
   begin
-    { humans in the game while the script starts: a /recompile, not the start of the server }
+    { humans in the game while the script starts: a /recompile, not the start of the server
+      (the demo recorder is there from the start on) }
     if Players[i].Active then
-      if Players[i].Human then AnnounceLoad := True;
+      if Players[i].Human and not IsDemoRecorder(i) then AnnounceLoad := True;
     PlayerProfile[i] := -1;
     PlayerLoginFlags[i] := 0;
     PlayerJoinTime[i] := 0;
@@ -1150,6 +1217,7 @@ begin
     PlayerTaskTimer[i] := 0;
     PlayerSteam[i] := '';
     PlayerNoticeFor[i] := -1;
+    PlayerDemoNoted[i] := False;
     PendingCmd[i] := '';
     PendingParams[i] := '';
     PendingCmd2[i] := '';

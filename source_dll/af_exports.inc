@@ -14,75 +14,32 @@ begin
   Result := SharedOn or ((Settings.MysqlEngine = ENGINE_MYSQL) and (Trim(Settings.MysqlHost) <> ''));
 end;
 
-{ The value of a line without the comment behind it. The README writes the settings as
-  "Engine = mirror   ; local | mirror | mysql", and that comment used to become part of the
-  value: an Engine nobody knew, a SteamApiKey of "; empty = ...". A comment starts at a ';'
-  that follows a space or a tab, or at a ';' right after the '='. A value that has to keep
-  such a ';' (a password) is written in double quotes, and the closing quote ends it. }
-function SettingValueOf(const Raw: string): string;
-var
-  p: Integer;
-begin
-  Result := Trim(Raw);
-  if Result = '' then Exit;
-  if Result[1] = '"' then
-  begin
-    p := Pos('"', Copy(Result, 2, Length(Result)));
-    if p > 0 then Result := Copy(Result, 1, p + 1);
-    Exit;
-  end;
-  if Result[1] = ';' then
-  begin
-    Result := '';
-    Exit;
-  end;
-  for p := 2 to Length(Result) do
-    if (Result[p] = ';') and ((Result[p - 1] = ' ') or (Result[p - 1] = #9)) then
-    begin
-      Result := TrimRight(Copy(Result, 1, p - 1));
-      Exit;
-    end;
-end;
-
+{ settings.ini. 2.2.0 reads its bytes itself, for the hash a website compares before a change,
+  and gives them to the parser of af_settings.inc, which splits and reads them exactly as 2.1.1
+  read the file. }
 function Load_Settings(Path: PChar): Boolean; cdecl;
 var
-  L: TStringList;
-  i, Eq, Bad, Unknown: Integer;
-  Line, Key, Val: string;
+  Bad, Unknown: Integer;
+  Text: AnsiString;
 begin
   Result := False;
   try
     { the script reads its settings first thing, on the server's own thread }
     GameThread := GetCurrentThreadId;
     SetDefaultSettings;
-    Bad := 0;
-    Unknown := 0;
+    AfRememberSettingsFile('', '', 0);
     if (Path = nil) or (string(Path) = '') or not FileExists(string(Path)) then
     begin
       Settings.Message := 'no settings file, using the built-in values';
       Exit;
     end;
-    L := TStringList.Create;
-    try
-      try
-        L.LoadFromFile(string(Path));
-      except
-        Settings.Message := 'the settings file could not be read';
-        Exit;
-      end;
-      for i := 0 to L.Count - 1 do
-      begin
-        Line := Trim(L[i]);
-        if (Line = '') or (Line[1] = ';') or (Line[1] = '#') or (Line[1] = '[') then Continue;
-        Eq := Pos('=', Line);
-        if Eq < 2 then Continue;
-        Key := Copy(Line, 1, Eq - 1);
-        Val := SettingValueOf(Copy(Line, Eq + 1, Length(Line)));
-        ApplySetting(Key, Val, Bad, Unknown);
-      end;
-    finally
-      L.Free;
+    if not AfReadFileBytes(string(Path), Text, AF_SETTINGS_MAX_BYTES) then
+    begin
+      Settings.Message := 'the settings file could not be read';
+      Exit;
     end;
+    LoadSettingsText(Text, Settings, Bad, Unknown);
+    AfRememberSettingsFile(ExpandFileName(string(Path)), AfSettingsHash(Text), Bad + Unknown);
     Settings.Loaded := True;
     Settings.Message := Format('settings read (%d out of range, %d unknown)', [Bad, Unknown]);
     Result := True;
@@ -174,6 +131,10 @@ begin
     else if K = 'hwiddays' then Result := Settings.HwidDays
     else if K = 'maxaddresses' then Result := Settings.MaxAddresses
     else if K = 'profiledays' then Result := Settings.ProfileDays
+    else if K = 'webstate' then Result := Ord(Settings.WebState)
+    else if K = 'websettings' then Result := Ord(Settings.WebSettings)
+    else if K = 'webverdicts' then Result := Ord(Settings.WebVerdicts)
+    else if K = 'webretentionfloor' then Result := Settings.WebRetentionFloor
     else if K = 'loaded' then Result := Ord(Settings.Loaded)
     else Result := -1;
   except
@@ -574,6 +535,18 @@ begin
   end;
 end;
 
+const
+  { the address of the demo recorder of a server (AutoRecord = 1 in server.ini) }
+  RECORDER_IP = '0.0.0.0';
+
+{ 2.2.0: the demo recorder sits in a slot as a human player ("DEMO") with the Steam id of the
+  server, no computer and the address 0.0.0.0. Both together, never the name: no real client
+  joins from 0.0.0.0, and every real client has a computer. }
+function IsRecorderLogin(const Hwid, IP: string): Boolean;
+begin
+  Result := (IP = RECORDER_IP) and (Hwid = '');
+end;
+
 { Which account a player is, on every join and every change of name, on the game thread: the
   Steam account, or else a computer that account played from - a computer of an account
   without Steam when the player has Steam, since an account with a Steam account of its own
@@ -597,6 +570,9 @@ begin
     if (SSteam = 'S0') or (SSteam = '0') then SSteam := '';
 
     LoginResult_Flags := 0; LoginResult_NameIdx := -1; LoginResult_SteamIdx := -1; LoginResult_HWIDIdx := -1; LoginResult_IPIdx := -1;
+    { 2.2.0: the demo recorder of the server (no computer, the address 0.0.0.0, which no real
+      client joins from) never gets an account; the script leaves it out as well (IsDemoRecorder) }
+    if IsRecorderLogin(SHWID, SIP) then Exit;
     LockProfiles;
     try
       { the Steam account and the computer are looked up in the sorted indexes: a join used to
@@ -873,6 +849,8 @@ var
   MaintDroppedHwids: Integer = 0;
   MaintDroppedGeo: Integer = 0;
   MaintDroppedProfiles: Integer = 0;
+  { 2.2.0: accounts of the demo recorder emptied (IsRecorderAccount) }
+  MaintDroppedRecorders: Integer = 0;
   MaintProfiles: Integer = 0;
   MaintLast: Double = 0;
   MaintChanged: Boolean = False;
@@ -973,23 +951,87 @@ begin
   EmptyScanNeeded := True;
 end;
 
+{ 2.2.0: an account the demo recorder of a server got from an older version (IsRecorderLogin),
+  or still gets from a server of 2.1.1 on the same database. Only an account that cannot be a
+  player: every address 0.0.0.0 and every visit from there without a computer, no computer at
+  all, no time played (the recorder watches as a spectator), no decision of an admin about it,
+  and no Steam id that any other account has too. The name is not looked at. The caller holds
+  ProfilesCritSec. }
+function IsRecorderAccount(Index: Integer): Boolean;
+var
+  k, j, q: Integer;
+  Steam: string;
+begin
+  Result := False;
+  if Profiles[Index].Profile.TimePlayed <> 0 then Exit;
+  if (Length(Profiles[Index].OtherHWIDs) <> 0) or (GetProfileActiveHWID(Index) <> '') then Exit;
+  if Length(Profiles[Index].OtherIPs) = 0 then Exit;
+  for k := 0 to High(Profiles[Index].OtherIPs) do
+    if GetOtherDataString(Profiles[Index].OtherIPs[k]) <> RECORDER_IP then Exit;
+  if (GetProfileActiveIP(Index) <> '') and (GetProfileActiveIP(Index) <> RECORDER_IP) then Exit;
+  for k := 0 to High(Profiles[Index].Visits) do
+    if (string(Profiles[Index].Visits[k].IP) <> RECORDER_IP) or (string(Profiles[Index].Visits[k].Hwid) <> '') then Exit;
+  for k := 0 to VerdictCount - 1 do
+    if (Verdicts[k].A = Index) or (Verdicts[k].B = Index) then Exit;
+  { the Steam ids, the one in use and every one it had, are its own: every other account is read
+    (only for an account that got this far, a handful a day) }
+  for k := -1 to High(Profiles[Index].OtherSteams) do
+  begin
+    if k < 0 then Steam := GetProfileActiveSteam(Index)
+    else Steam := GetOtherDataString(Profiles[Index].OtherSteams[k]);
+    if Steam = '' then Continue;
+    for j := 0 to ProfileCount - 1 do
+    begin
+      if j = Index then Continue;
+      if GetProfileActiveSteam(j) = Steam then Exit;
+      for q := 0 to High(Profiles[j].OtherSteams) do
+        if GetOtherDataString(Profiles[j].OtherSteams[q]) = Steam then Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+var
+  { 2.2.0: the addresses whose place the cleanup forgot, for the exchange thread to take out of
+    af_db_geo as well (af_web.inc), and the oldest limit they were forgotten by; GeoCritSec }
+  GeoForgotten: TStringList = nil;
+  GeoForgottenLimit: Double = 0;
+
+const
+  GEO_FORGOTTEN_MAX = 100000;
+
 { the daily cleanup: old addresses, names and computers of a profile, accounts nobody has used
   for ProfileDays, and locations nobody needs any more. One profile at a time under the lock,
-  so a join never waits for all of them; what changed goes into the journal. }
+  so a join never waits for all of them; what changed goes into the journal. 2.2.0: the limits
+  are the ones in effect (af_settings.inc) - with Engine = mysql the ones that keep the most of
+  every server of the database - and nothing is cut while RetentionHold says so. The accounts of
+  the demo recorder go all the same (IsRecorderAccount): they hold nothing of a player, and a
+  server of 2.1.1 on the database - one reason to hold - keeps making them. }
 procedure DoMaintenance(Background: Boolean);
 var
-  i, k, Alive, Dropped, Visits: Integer;
+  i, k, Alive, Dropped, Visits, Hold, AddrDays, AddrMax, NameKeep, HwidKeep, GeoKeep: Integer;
   Limit, Unused: Double;
-  More: Boolean;
-  Before: AnsiString;
+  More, Recorders: Boolean;
+  Before, Rec: AnsiString;
 begin
   MaintDroppedIPs := 0;
   MaintDroppedNames := 0;
   MaintDroppedHwids := 0;
   MaintDroppedGeo := 0;
   MaintDroppedProfiles := 0;
+  MaintDroppedRecorders := 0;
   MaintProfiles := 0;
+  { with the shared database only after the first exchange of this run (a forced cleanup can come
+    sooner): the decisions of the admins and the Steam ids of every server are known then }
+  Recorders := not RetentionShared or RetFirstRound;
   Unused := Now - Settings.ProfileDays;
+  { one set of limits for the whole run }
+  Hold := RetentionHold;
+  AddrDays := RetEffective(RET_ADDRESS_DAYS);
+  AddrMax := RetEffective(RET_MAX_ADDRESSES);
+  NameKeep := RetEffective(RET_NAME_DAYS);
+  HwidKeep := RetEffective(RET_HWID_DAYS);
+  GeoKeep := RetEffective(RET_GEO_DAYS);
 
   i := 0;
   repeat
@@ -999,25 +1041,36 @@ begin
       More := i < ProfileCount;
       if More then
       begin
+        if Recorders and IsRecorderAccount(i) then
+        begin
+          { the way of ProfileDays; with Engine = mysql the emptied account goes to the database
+            at the next exchange like any change (the state before is kept for the merge), and
+            from there to every server }
+          Before := SharedBefore(i);
+          ForgetProfile(i);
+          SharedKeep(i, Before);
+          MarkDirty(i);
+          Inc(MaintDroppedRecorders);
+        end
         { with Engine = mysql an account is used by the other servers as well: its last game
           here says nothing about it }
-        if (Settings.ProfileDays > 0) and not SharedEngine and not ProfileIsEmpty(i) and
+        else if (Settings.ProfileDays > 0) and not SharedEngine and not ProfileIsEmpty(i) and
            (Profiles[i].Profile.LastPlayedTime > 0) and (Profiles[i].Profile.LastPlayedTime < Unused) then
         begin
           ForgetProfile(i);
           Inc(MaintDroppedProfiles);
           MarkDirty(i);
         end
-        else
+        else if Hold = HOLD_NONE then
         begin
           Visits := Length(Profiles[i].Visits);
           Before := SharedBefore(i);
-          Dropped := CleanOtherData(Profiles[i].OtherIPs, Settings.AddressDays, Settings.MaxAddresses, i, IpIndex, Net24Index);
+          Dropped := CleanOtherData(Profiles[i].OtherIPs, AddrDays, AddrMax, i, IpIndex, Net24Index);
           Inc(MaintDroppedIPs, Dropped);
-          k := CleanOtherData(Profiles[i].OtherNames, Settings.NameDays, 0, i, nil, nil);
+          k := CleanOtherData(Profiles[i].OtherNames, NameKeep, 0, i, nil, nil);
           Inc(MaintDroppedNames, k);
           Inc(Dropped, k);
-          k := CleanOtherData(Profiles[i].OtherHWIDs, Settings.HwidDays, 0, i, HwidIndex, nil);
+          k := CleanOtherData(Profiles[i].OtherHWIDs, HwidKeep, 0, i, HwidIndex, nil);
           Inc(MaintDroppedHwids, k);
           Inc(Dropped, k);
           TrimVisits(i);
@@ -1032,7 +1085,9 @@ begin
             MarkDirty(i);
           end;
           if not ProfileIsEmpty(i) then Inc(MaintProfiles);
-        end;
+        end
+        else if not ProfileIsEmpty(i) then
+          Inc(MaintProfiles);
       end;
     finally UnlockProfiles; end;
     Inc(i);
@@ -1041,10 +1096,11 @@ begin
   { a location goes when nobody has looked it up for GeoKeepDays (not when no profile has the
     address any more - nothing here asks that): an address a player keeps coming from is looked
     up again every RefreshDays at a join, so it stays. The index is built again only when
-    something went. }
-  if (Settings.GeoKeepDays > 0) and not (Background and ShuttingDown) then
+    something went. With Engine = mysql the address goes out of af_db_geo too, unless another
+    server looked it up since (the exchange thread, af_web.inc). }
+  if (Hold = HOLD_NONE) and (GeoKeep > 0) and not (Background and ShuttingDown) then
   begin
-    Limit := Now - Settings.GeoKeepDays;
+    Limit := Now - GeoKeep;
     EnterCriticalSection(GeoCritSec);
     try
       Alive := 0;
@@ -1053,6 +1109,15 @@ begin
         if (GeoCache[k].LastUpdated > 0) and (GeoCache[k].LastUpdated < Limit) then
         begin
           Inc(MaintDroppedGeo);
+          if SharedOn and (GeoCache[k].IP[0] <> #0) then
+          begin
+            if GeoForgotten = nil then GeoForgotten := TStringList.Create;
+            if GeoForgotten.Count < GEO_FORGOTTEN_MAX then
+            begin
+              if (GeoForgotten.Count = 0) or (Limit < GeoForgottenLimit) then GeoForgottenLimit := Limit;
+              GeoForgotten.Add(string(GeoCache[k].IP));
+            end;
+          end;
           Continue;
         end;
         if Alive <> k then
@@ -1064,11 +1129,21 @@ begin
     finally LeaveCriticalSection(GeoCritSec); end;
   end;
 
-  SetMaintReport(Format('cleanup: %d addresses, %d names, %d computers, %d locations and %d unused ' +
-    'profiles dropped, %d profiles left',
-    [MaintDroppedIPs, MaintDroppedNames, MaintDroppedHwids, MaintDroppedGeo, MaintDroppedProfiles, MaintProfiles]));
+  { the accounts of the demo recorder are counted in the same line (the script writes it into the
+    console and the log when anything went) }
+  if MaintDroppedRecorders > 0 then
+    Rec := Format(', %d account(s) of the demo recorder emptied', [MaintDroppedRecorders])
+  else
+    Rec := '';
+  if Hold <> HOLD_NONE then
+    SetMaintReport(Format('cleanup: nothing trimmed - %s; %d unused profiles dropped%s, %d profiles left',
+      [RetHoldText, MaintDroppedProfiles, Rec, MaintProfiles]))
+  else
+    SetMaintReport(Format('cleanup: %d addresses, %d names, %d computers, %d locations and %d unused ' +
+      'profiles dropped%s, %d profiles left',
+      [MaintDroppedIPs, MaintDroppedNames, MaintDroppedHwids, MaintDroppedGeo, MaintDroppedProfiles, Rec, MaintProfiles]));
   MaintChanged := (MaintDroppedIPs + MaintDroppedNames + MaintDroppedHwids + MaintDroppedGeo +
-    MaintDroppedProfiles) > 0;
+    MaintDroppedProfiles + MaintDroppedRecorders) > 0;
 end;
 
 type
@@ -1093,7 +1168,10 @@ end;
 { The script asks once a minute; the library decides whether a day has passed and then runs the
   cleanup on a worker. The answer of a finished run (True: something was dropped, the report is
   in Get_Maintenance_Report) comes with the next question. Force runs it here and now, on the
-  thread that asks and over every profile: the tests do that, the script never does. }
+  thread that asks and over every profile: the tests do that, the script never does.
+  2.2.0, Engine = mysql: the first cleanup of a run waits for the first whole exchange with the
+  shared database (RetFirstRound): the limits of the other servers read, the values a website set
+  for all of them put into settings.ini. A run that never reaches the database never cleans. }
 function Run_Maintenance(Force: Boolean): Boolean; cdecl;
 begin
   Result := False;
@@ -1114,6 +1192,11 @@ begin
     end;
     if MaintRunning or ShuttingDown then Exit;
     if (MaintLast > 0) and (Now - MaintLast < 1) then Exit;
+    if RetentionShared and not RetFirstRound then
+    begin
+      SetMaintReport('cleanup: waits for the first exchange with the shared database');
+      Exit;
+    end;
     MaintLast := Now;
     MaintRunning := True;
     try
