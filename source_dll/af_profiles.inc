@@ -87,17 +87,20 @@ var
     q := IndexFirst(Idx, K);
     if q < 0 then Exit;
     Run.Clear;
-    Seen := 0;
+    { Seen counts the accounts, this one too: "more accounts than Cap" is Seen > Cap. AF-19: the
+      index holds a line per address (taking one address out leaves the others), so one account
+      with three addresses of a network was three and broke the limit alone; it is one now }
+    Seen := 1;
     while (q >= 0) and (q < Idx.Count) and (Idx[q] = K) do
     begin
-      Inc(Seen);
-      { Seen counts this account too: "more accounts than Cap" is Seen > Cap (it was Cap + 1,
-        and one account more than the setting said was still taken) }
-      if Seen > Cap then Exit;   { too many to mean anything, or too many to walk }
       Other := Integer(PtrInt(Idx.Objects[q]));
-      if (Other >= 0) and (Other < ProfileCount) and (Other <> ProfileIdx) then
-        Run.Add(IntToStr(Other));
       Inc(q);
+      if (Other < 0) or (Other >= ProfileCount) or (Other = ProfileIdx) then Continue;
+      Slot := IntToStr(Other);
+      if Run.IndexOf(Slot) >= 0 then Continue;
+      Inc(Seen);
+      if Seen > Cap then Exit;   { too many to mean anything, or too many to walk }
+      Run.Add(Slot);
     end;
     for q := 0 to Run.Count - 1 do
     begin
@@ -107,7 +110,9 @@ var
         Links.Objects[Had] := TObject(PtrInt(Integer(PtrInt(Links.Objects[Had])) or Bit))
       else
       begin
-        if Links.Count >= Settings.MultiMaxLinks then Exit;
+        { AF-26: a full list takes no new account, but the ones on it still get this signal -
+          stopping here left it out for those after a new one, by the order of the index }
+        if Links.Count >= Settings.MultiMaxLinks then Continue;
         Links.AddObject(Slot, TObject(PtrInt(Bit)));
       end;
     end;
@@ -290,6 +295,15 @@ procedure QuickSortBySimilarity(var Arr: array of TSearchResultItem; Left, Right
 var
   I, J: Integer;
   Pivot, Temp: TSearchResultItem;
+
+  { the more alike first; of two as alike the lower account number (AF-31: the same answer
+    whatever order the list was read in) }
+  function Before(const A, B: TSearchResultItem): Boolean;
+  begin
+    Result := (A.Similarity > B.Similarity) or
+      ((A.Similarity = B.Similarity) and (A.ProfileIndex < B.ProfileIndex));
+  end;
+
 begin
   if Left >= Right then Exit;
   I := Left;
@@ -297,8 +311,8 @@ begin
   Pivot := Arr[(Left + Right) div 2];
 
   repeat
-    while Arr[I].Similarity > Pivot.Similarity do Inc(I);
-    while Arr[J].Similarity < Pivot.Similarity do Dec(J);
+    while Before(Arr[I], Pivot) do Inc(I);
+    while Before(Pivot, Arr[J]) do Dec(J);
     if I <= J then begin
       Temp := Arr[I];
       Arr[I] := Arr[J];

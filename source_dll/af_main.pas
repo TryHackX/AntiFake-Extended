@@ -58,7 +58,7 @@ exports
   Get_Profile_Count, Get_Profile_Active_Name, Get_Profile_Active_Steam, Get_Profile_Active_HWID,
   Get_Profile_Register_Time, Get_Profile_Last_Played, Get_Profile_Time_Played, Get_Profile_Time_Spectator,
   Add_Profile_Time, Update_Other_Time, Update_Other_Time_Value, Find_Profile_By_Name, Find_Profile_By_Steam, Find_Profile_By_HWID,
-  Login_Player, Get_Login_Result, Rollback_Profile_Changes,
+  Login_Player, Get_Login_Result, Rollback_Profile_Changes, Count_Login_Rest, Add_Time_Sample,
   Start_Save_Binary, Is_Save_Complete, Is_Save_Error, Is_Save_In_Progress, Cleanup,
   Get_Result_Item_Similarity, Check_And_Update_Geo, Get_Geo_String, Get_Geo_Join_String, Get_Result_Item_Risk, Get_Result_Top_Locations,
   { 2.2.0: the website }

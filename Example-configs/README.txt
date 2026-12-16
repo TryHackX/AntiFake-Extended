@@ -1,4 +1,4 @@
-AntiFake Extended 2.2.0 - example settings
+AntiFake Extended 2.2.1 - example settings
 ==========================================
 
 Ready settings for the usual kinds of server. AntiFake does not depend on the game mode, so these
@@ -75,7 +75,7 @@ How to use one
    antifake.pas.
 3. Fill in what is yours (below).
 4. /recompile, or restart the server (restart it for several-servers-mysql.ini). The console
-   says "version 2.2.0, settings read (0 out of range, 0 unknown)"; any other number means that
+   says "version 2.2.1, settings read (0 out of range, 0 unknown)"; any other number means that
    many lines were not used and keep their built-in value.
 
 

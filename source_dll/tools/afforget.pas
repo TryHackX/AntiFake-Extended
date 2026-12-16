@@ -1,6 +1,6 @@
 program afforget;
 
-{ AntiFake Extended 2.2.0 - "forget an account" (Engine = mysql).
+{ AntiFake Extended 2.2.1 - "forget an account" (Engine = mysql).
 
   For a player who asks for their data to be removed: the row of the account in af_db_profiles
   becomes the empty account of the library (341 zero bytes: no name, no Steam account, no
@@ -9,9 +9,15 @@ program afforget;
   next start. The number of the account is never given to anybody else. The places of the
   addresses (af_db_geo) stay: they name no person, and they go after GeoKeepDays.
 
-    afforget --settings <settings.ini of a game server> --account <N> [--dry-run] [--force]
+    afforget --settings <settings.ini of a game server> --account <N> --dry-run
+    afforget --settings <settings.ini of a game server> --account <N> --version <V> [--force]
 
-  N is the number the game shows (#N); the row of the database is N + 1. Stop every game server
+  N is the number of the account in the database; the row of the database is N + 1. /statusa
+  shows it as "(database #N)" when the game server knows the account under another number, and
+  "(not in the database yet)" before the account was sent; after a start of every server the two
+  numbers are the same. --dry-run shows the account (its Steam account, its last game, the version
+  of its row) and changes nothing; the change itself needs that version (--version V) and is
+  refused when the row changed since. Stop every game server
   first, the ordinary way (they send their last changes then): a server that still holds a change
   of the account sends the account again at its next exchange, and the tool has to run once more.
   The tool refuses while it sees a server that may still run: one seen in af_web_servers or one
@@ -62,6 +68,7 @@ const
 var
   SettingsPath: string = '';
   Account: Int64 = -1;
+  Version: Int64 = -1;
   DryRun: Boolean = False;
   Force: Boolean = False;
 
@@ -72,9 +79,12 @@ end;
 
 procedure Usage;
 begin
-  Say('Usage: afforget --settings <settings.ini> --account <N> [--dry-run] [--force]');
-  Say('  N is the number of the account in the game (#N). Stop every game server first; --force when');
-  Say('  every one is stopped but the tool cannot see it (a server before 2.2.0, or stopped minutes ago).');
+  Say('Usage: afforget --settings <settings.ini> --account <N> --dry-run');
+  Say('       afforget --settings <settings.ini> --account <N> --version <V> [--force]');
+  Say('  N is the number of the account in the database ("database #N" of /statusa, or #N after a start of');
+  Say('  every server). --dry-run shows the account and the version V of its row; the change needs V and is');
+  Say('  refused when the row changed since. Stop every game server first; --force when every one is stopped');
+  Say('  but the tool cannot see it (a server before 2.2.0, or stopped minutes ago).');
 end;
 
 function ParseArgs: Boolean;
@@ -97,6 +107,12 @@ begin
       Account := StrToInt64Def(ParamStr(k + 1), -1);
       Inc(k, 2);
     end
+    else if (A = '--version') and (k < ParamCount) then
+    begin
+      Version := StrToInt64Def(ParamStr(k + 1), -1);
+      if Version < 0 then Exit;
+      Inc(k, 2);
+    end
     else if A = '--dry-run' then
     begin
       DryRun := True;
@@ -110,7 +126,8 @@ begin
     else
       Exit;
   end;
-  Result := (SettingsPath <> '') and (Account >= 0) and (Account < MAX_PROFILES_HARD);
+  { the change itself only with the version a preview showed }
+  Result := (SettingsPath <> '') and (Account >= 0) and (Account < MAX_PROFILES_HARD) and (DryRun or (Version >= 0));
 end;
 
 function ReadBytes(const Path: string; out Text: AnsiString): Boolean;
@@ -238,9 +255,9 @@ var
   Bad, Unknown: Integer;
   C: TMyConnection;
   R: TMyResult;
-  Id, Seq, NewSeq, Verdicts: Int64;
+  Id, Seq, NewSeq, Verdicts, RowVersion: Int64;
   Empty: Boolean;
-  What, Name: string;
+  What, Name, SteamId, LastGame: string;
   k: Integer;
   Warnings: TStringList;
 begin
@@ -282,7 +299,9 @@ begin
       for k := 0 to Warnings.Count - 1 do
         Say('Warning: ' + Warnings[k] + '.');
 
-      R := C.Query('SELECT name, data FROM af_db_profiles WHERE id = ' + MyInt(Id));
+      { besides the name (names repeat): the Steam account, the last game and the version of the row,
+        which the change has to name }
+      R := C.Query('SELECT name, data, steam, last_played, version FROM af_db_profiles WHERE id = ' + MyInt(Id));
       try
         if R.RowCount = 0 then
         begin
@@ -291,6 +310,9 @@ begin
         end;
         Name := R.Str(0, 0);
         What := Describe(R.Str(0, 1), Empty);
+        if R.IsNull(0, 2) or (R.Str(0, 2) = '') then SteamId := 'none' else SteamId := R.Str(0, 2);
+        if R.IsNull(0, 3) then LastGame := 'never' else LastGame := R.Str(0, 3);
+        RowVersion := R.Int(0, 4);
       finally R.Free; end;
       R := C.Query('SELECT COUNT(*) FROM af_db_verdicts WHERE (a = ' + MyInt(Id) + ' OR b = ' + MyInt(Id) +
         ') AND verdict <> 0');
@@ -302,13 +324,20 @@ begin
         Say(Format('Account #%d is empty already and no decision names it: nothing to do.', [Account]));
         Exit(0);
       end;
-      Say(Format('Account #%d (row %d), "%s": %s; %d decision(s) of admins name it.', [Account, Id, Name, What,
-        Verdicts]));
+      Say(Format('Account #%d (row %d, version %d), "%s": %s; Steam account %s; last game %s; %d decision(s) of ' +
+        'admins name it.', [Account, Id, RowVersion, Name, What, SteamId, LastGame, Verdicts]));
       if DryRun then
       begin
-        Say('--dry-run: nothing was changed. Without --dry-run the account becomes empty on every game server ' +
-          'at its next start.');
+        Say(Format('--dry-run: nothing was changed. When this is the player, forget the account with --account %d ' +
+          '--version %d: it becomes empty on every game server at its next start (refused if the row changes ' +
+          'before).', [Account, RowVersion]));
         Exit(0);
+      end;
+      if Version <> RowVersion then
+      begin
+        Say(Format('Refused: the row of the account changed since the preview (version %d, not %d). Run --dry-run ' +
+          'again and check the account.', [RowVersion, Version]));
+        Exit(1);
       end;
       if Warnings.Count > 0 then
       begin
@@ -334,8 +363,11 @@ begin
         { no Steam account is NULL, as the game servers write it }
         C.Exec('UPDATE af_db_profiles SET data = UNHEX(REPEAT(''00'', ' + IntToStr(EMPTY_BYTES) + ')), name = '''', ' +
           'steam = NULL, computer = '''', address = '''', last_played = NULL, time_played = 0, version = version + 1, ' +
-          'seq = ' + MyInt(NewSeq) + ', updated_by = 0, updated_at = NOW() WHERE id = ' + MyInt(Id));
-        if C.AffectedRows <> 1 then raise Exception.Create('the row of the account did not change');
+          'seq = ' + MyInt(NewSeq) + ', updated_by = 0, updated_at = NOW() WHERE id = ' + MyInt(Id) +
+          ' AND version = ' + MyInt(Version));
+        if C.AffectedRows <> 1 then
+          raise Exception.Create('the row of the account changed since the preview (another version): nothing was ' +
+            'changed; run --dry-run again');
         { Taken back as a decision newer than every copy: a game server that starts with its file
           sends every decision it holds again, and of two with the same time the one sent last
           stays - a decision kept at its old time came back at the next start. The time is the

@@ -190,6 +190,7 @@ var
   S: string;
   Age, Vac, GameB, Comm, Trade, LastBan, Vis: Integer;
   Created, Fetched, Persona, Country, Id: string;
+  Unsure: Boolean;
 begin
   if Settings.SteamKey = '' then
   begin
@@ -240,6 +241,7 @@ begin
     Comm := Profiles[Idx].Steam.CommunityBan;
     Trade := Profiles[Idx].Steam.TradeBan;
     LastBan := Profiles[Idx].Steam.DaysSinceLastBan;
+    Unsure := (Profiles[Idx].Steam.Filler and STEAM_BANS_UNSURE) <> 0;
     Fetched := DateTimeText(Profiles[Idx].Steam.Fetched);
   finally UnlockProfiles; end;
 
@@ -251,7 +253,10 @@ begin
         SecondsText(Int64(Age) * 86400) + ' ago)')
   else
     Say(Slot, CLR_MAIN, Pad('Created', 9, 0) + ': unknown');
-  if (Vac = 0) and (GameB = 0) and (Comm = 0) and (Trade = 0) then
+  { AF-22: "none" only when Steam said so in its last answer about them }
+  if Unsure and (Vac = 0) and (GameB = 0) and (Comm = 0) and (Trade = 0) then
+    Say(Slot, CLR_WARN, Pad('Bans', 9, 0) + ': not known - Steam has not answered about them yet; asked again within the hour')
+  else if (Vac = 0) and (GameB = 0) and (Comm = 0) and (Trade = 0) then
     Say(Slot, CLR_DATA, Pad('Bans', 9, 0) + ': none')
   else
   begin
@@ -259,6 +264,7 @@ begin
     if Comm = 1 then S := S + ' | community' ;
     if Trade = 1 then S := S + ' | trade';
     if LastBan > 0 then S := S + ' | last ' + IntToStr(LastBan) + ' d ago';
+    if Unsure then S := S + ' (an older answer: the last one did not say)';
     Say(Slot, CLR_ERROR, Pad('Bans', 9, 0) + ': ' + S);
   end;
   Say(Slot, CLR_DATA, Pad('Asked', 9, 0) + ': ' + Fetched);

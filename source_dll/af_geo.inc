@@ -559,19 +559,24 @@ function VisitWanted(const V: TVisitEntry; FromT, ToT: Double; OnlyMasked, OnlyC
 begin
   Result := False;
   if (FromT > 0) and (V.Started < FromT) then Exit;
-  if (ToT > 0) and (V.Started > ToT) then Exit;
+  { the end is the midnight after the last day and belongs to the next one (AF-21) }
+  if (ToT > 0) and (V.Started >= ToT) then Exit;
   if OnlyMasked and ((V.Flags and (VF_PROXY or VF_HOSTING)) = 0) then Exit;
   if OnlyClean and ((V.Flags and (VF_PROXY or VF_HOSTING)) <> 0) then Exit;
   Result := True;
 end;
 
-{ how far back a visit list reaches: "7d", "30d", "all" or "2026-09-01..2026-09-20".
-  Returns False when the text says nothing about time. }
-function ParseVisitRange(const Phrase: string; out FromT, ToT: Double): Boolean;
+{ how far back a visit list reaches: "7d", "30d", "all" or "2026-09-01..2026-09-20" (the last
+  day whole). The phrase may hold other words (the country of /visitsof, a filter): the last
+  word that speaks of time counts (AF-30: the country in front of it hid the range, and the
+  whole history was counted). Returns False when the text says nothing about time - or says
+  it wrong, and then Bad is True (AF-21: half a range, a day that does not exist or a range
+  back to front was the whole history): the commands refuse it before the search. }
+function ParseVisitRange(const Phrase: string; out FromT, ToT: Double; out Bad: Boolean): Boolean;
 var
-  P, Days: Integer;
-  A, B: string;
-  Day: TDateTime;
+  P, Days, i: Integer;
+  A, B, Word1: string;
+  Day, Day2: TDateTime;
 
   { "2026-09-01" as a day; a day that does not exist (2026-02-31) is none: EncodeDate raised an
     exception there, before the search had even started, and the slot stayed busy for good }
@@ -587,34 +592,61 @@ var
       TryEncodeDate(Y, M, D, Value);
   end;
 
+  { "7d", "all" or a word with ".." in it speak of time; a word in double quotes never does }
+  function TimeWord(const S: string): Boolean;
+  begin
+    Result := (S <> '') and (S[1] <> '"') and ((S = 'all') or (Pos('..', S) > 0) or
+      ((Length(S) >= 2) and (S[Length(S)] = 'd') and (StrToIntDef(Copy(S, 1, Length(S) - 1), -1) >= 0)));
+  end;
+
 begin
   Result := False;
+  Bad := False;
   FromT := 0;
   ToT := 0;
-  A := LowerCase(Trim(Phrase));
+  A := '';
+  B := LowerCase(Trim(Phrase)) + ' ';
+  Word1 := '';
+  for i := 1 to Length(B) do
+    if B[i] = ' ' then
+    begin
+      if TimeWord(Word1) then A := Word1;
+      Word1 := '';
+    end
+    else Word1 := Word1 + B[i];
   if (A = '') or (A = 'all') then Exit;
   P := Pos('..', A);
-  if P > 1 then
+  if P > 0 then
   begin
     B := Copy(A, P + 2, Length(A));
     A := Copy(A, 1, P - 1);
-    if (Length(A) = 10) and (Length(B) = 10) then
+    { both days, each one that exists, the first not after the second }
+    if (Length(A) = 10) and (Length(B) = 10) and DayOf(A, Day) and DayOf(B, Day2) and (Day <= Day2) then
     begin
-      if DayOf(A, Day) then FromT := Day;
-      if DayOf(B, Day) then ToT := Day + 1;
-      Result := (FromT > 0) or (ToT > 0);
-    end;
+      FromT := Day;
+      ToT := Day2 + 1;
+      Result := True;
+    end
+    else
+      Bad := True;
     Exit;
   end;
-  if (Length(A) >= 2) and (A[Length(A)] = 'd') then
+  Days := StrToIntDef(Copy(A, 1, Length(A) - 1), 0);
+  if Days > 0 then
   begin
-    Days := StrToIntDef(Copy(A, 1, Length(A) - 1), 0);
-    if Days > 0 then
-    begin
-      FromT := Now - Days;
-      Result := True;
-    end;
-  end;
+    FromT := Now - Days;
+    Result := True;
+  end
+  else
+    Bad := True;
+end;
+
+{ the time a visit list covers, for the line that announces it }
+function VisitRangeText(FromT, ToT: Double): string;
+begin
+  if (FromT <= 0) and (ToT <= 0) then Result := 'all the time kept'
+  else if ToT <= 0 then Result := 'since ' + FormatDateTime('yyyy-mm-dd hh:nn', FromT)
+  else Result := FormatDateTime('yyyy-mm-dd', FromT) + '..' + FormatDateTime('yyyy-mm-dd', ToT - 1);
 end;
 
 { the newest visit of a profile, or -1 }
@@ -732,38 +764,27 @@ end;
   name, from this computer and this address". A visit that is still running (same address, last
   touched less than VisitCooldownMinutes ago) is extended instead of a new one being written, so
   a player who joins and leaves in a loop cannot pump the list. }
-procedure Visit_Note(Index: Integer; Name, Hwid, IP: PChar; AddSeconds: Integer); cdecl;
+{ AddSeconds of play that ended at T, into the visits of an account: on the newest one when it is
+  the same address and the play began less than VisitCooldownMinutes after it ended, else as a new
+  visit. AF-20: the play began AddSeconds before T, so a new visit starts there (it used to start
+  at T, the end of its first minute, or the moment of the leave). The caller holds
+  ProfilesCritSec. }
+procedure NoteVisitLocked(Index: Integer; const SName, SHwid, SIP: string; AddSeconds: Integer;
+  T: Double; Conf: Integer; Flags: Byte; const Country: string);
 var
-  k, GeoIdx, Conf: Integer;
-  SIP, SName, SHwid, Country, Where: string;
-  Flags: Byte;
+  k: Integer;
   NewIP, NewHwid: Boolean;
-  T: Double;
+  Began: Double;
 begin
-  try
-    SIP := string(IP);
-    SName := string(Name);
-    SHwid := string(Hwid);
-    if (SIP = '') and (SName = '') then Exit;
-    Conf := 0;
-    Flags := 0;
-    Country := '';
-    Where := '';
-    if GrabLock(GeoCritSec, 20) then
-    try
-      GeoIdx := FindGeoIndex(SIP);
-      Conf := VisitConfidence(GeoIdx, Flags, Country, Where);
-    finally LeaveCriticalSection(GeoCritSec); end;
-
-    if not GrabProfiles(20) then Exit;
-    try
+      if (SIP = '') and (SName = '') then Exit;
       if (Index < 0) or (Index >= ProfileCount) then Exit;
       SharedTouch(Index);
-      T := Now;
+      Began := T;
+      if AddSeconds > 0 then Began := T - AddSeconds / 86400.0;
       k := NewestVisit(Index);
       if (k >= 0) and (string(Profiles[Index].Visits[k].IP) = SIP) and
          ((Settings.VisitCooldownMinutes <= 0) or
-          (T - (Profiles[Index].Visits[k].Started + Profiles[Index].Visits[k].Seconds / 86400.0) <
+          (Began - (Profiles[Index].Visits[k].Started + Profiles[Index].Visits[k].Seconds / 86400.0) <
            Settings.VisitCooldownMinutes / 1440.0)) then
       begin
         { the same visit goes on, and this server saw it too }
@@ -796,7 +817,7 @@ begin
       k := Length(Profiles[Index].Visits);
       SetLength(Profiles[Index].Visits, k + 1);
       FillChar(Profiles[Index].Visits[k], SizeOf(TVisitEntry), 0);
-      Profiles[Index].Visits[k].Started := T;
+      Profiles[Index].Visits[k].Started := Began;
       Profiles[Index].Visits[k].Seconds := AddSeconds;
       Profiles[Index].Visits[k].Confidence := Conf;
       if NewIP then Flags := Flags or VF_NEW_IP;
@@ -809,6 +830,33 @@ begin
       SetGeoString(Profiles[Index].Visits[k].CountryCode, Country);
       TrimVisits(Index);
       MarkDirty(Index);
+end;
+
+{ the script calls Add_Time_Sample (AF-11); this one stays for older scripts and the tests }
+procedure Visit_Note(Index: Integer; Name, Hwid, IP: PChar; AddSeconds: Integer); cdecl;
+var
+  GeoIdx, Conf: Integer;
+  SIP, SName, SHwid, Country, Where: string;
+  Flags: Byte;
+begin
+  try
+    SIP := string(IP);
+    SName := string(Name);
+    SHwid := string(Hwid);
+    if (SIP = '') and (SName = '') then Exit;
+    Conf := 0;
+    Flags := 0;
+    Country := '';
+    Where := '';
+    if GrabLock(GeoCritSec, 20) then
+    try
+      GeoIdx := FindGeoIndex(SIP);
+      Conf := VisitConfidence(GeoIdx, Flags, Country, Where);
+    finally LeaveCriticalSection(GeoCritSec); end;
+
+    if not GrabProfiles(20) then Exit;
+    try
+      NoteVisitLocked(Index, SName, SHwid, SIP, AddSeconds, Now, Conf, Flags, Country);
     finally UnlockProfiles; end;
   except
     ExportFailed('Visit_Note');

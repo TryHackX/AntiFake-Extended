@@ -42,6 +42,9 @@ begin
     AfRememberSettingsFile(ExpandFileName(string(Path)), AfSettingsHash(Text), Bad + Unknown);
     Settings.Loaded := True;
     Settings.Message := Format('settings read (%d out of range, %d unknown)', [Bad, Unknown]);
+    { AF-01: the limits of keeping data that are empty or wrong, by name: nothing is cut until they are fixed }
+    if Settings.RetBad <> [] then
+      Settings.Message := Settings.Message + '; no valid value for ' + RetBadText(Settings) + ': trimming paused';
     Result := True;
   except
     ExportFailed('Load_Settings');
@@ -391,7 +394,7 @@ begin
       LockProfiles;
     end;
     try
-      ApplyPlayTime(Index, TimePlayed, TimeSpectator);
+      ApplyPlayTime(Index, TimePlayed, TimeSpectator, Now);
     finally UnlockProfiles; end;
   except
     ExportFailed('Add_Profile_Time');
@@ -427,24 +430,25 @@ end;
   list moves when something is rolled back or thrown away by the cleanup, and the play time
   used to land on a different name, computer or address }
 { called from the game thread every minute: it may give up rather than wait }
+{ the seconds of the entry that says V, played until At; the caller holds ProfilesCritSec }
+procedure AddOtherTime(var Arr: TBinaryOtherDataArray; const V: string; Played, Spectator: Integer; At: Double);
+var
+  j: Integer;
+begin
+  if V = '' then Exit;
+  for j := 0 to High(Arr) do
+    if GetOtherDataString(Arr[j]) = V then
+    begin
+      Inc(Arr[j].TimePlayed, Played);
+      Inc(Arr[j].TimeOnSpectator, Spectator);
+      Arr[j].LastUsedDate := At;
+      Exit;
+    end;
+end;
+
 procedure Update_Other_Time_Value(Index, Kind: Integer; Value: PChar; TimePlayed, TimeSpectator: Integer); cdecl;
 var
   V: string;
-
-  procedure Touch(var Arr: TBinaryOtherDataArray);
-  var
-    j: Integer;
-  begin
-    for j := 0 to High(Arr) do
-      if GetOtherDataString(Arr[j]) = V then
-      begin
-        Inc(Arr[j].TimePlayed, TimePlayed);
-        Inc(Arr[j].TimeOnSpectator, TimeSpectator);
-        Arr[j].LastUsedDate := Now;
-        Exit;
-      end;
-  end;
-
 begin
   try
     { an entry holds MAX_STRING_LEN letters: a longer value is found by what was kept of it }
@@ -455,15 +459,78 @@ begin
       if (Index < 0) or (Index >= ProfileCount) then Exit;
       SharedTouch(Index);
       case Kind of
-        KIND_NAME: Touch(Profiles[Index].OtherNames);
-        KIND_STEAM: Touch(Profiles[Index].OtherSteams);
-        KIND_HWID: Touch(Profiles[Index].OtherHWIDs);
-        KIND_IP: Touch(Profiles[Index].OtherIPs);
+        KIND_NAME: AddOtherTime(Profiles[Index].OtherNames, V, TimePlayed, TimeSpectator, Now);
+        KIND_STEAM: AddOtherTime(Profiles[Index].OtherSteams, V, TimePlayed, TimeSpectator, Now);
+        KIND_HWID: AddOtherTime(Profiles[Index].OtherHWIDs, V, TimePlayed, TimeSpectator, Now);
+        KIND_IP: AddOtherTime(Profiles[Index].OtherIPs, V, TimePlayed, TimeSpectator, Now);
       end;
       MarkDirty(Index);
     finally UnlockProfiles; end;
   except
     ExportFailed('Update_Other_Time_Value');
+  end;
+end;
+
+{ AF-11: a sample of Add_Time_Sample, into the account; the caller holds ProfilesCritSec }
+procedure ApplyTimeSample(const S: TPendingSample);
+begin
+  if (S.Index < 0) or (S.Index >= ProfileCount) then Exit;
+  ApplyPlayTime(S.Index, S.Played, S.Spectator, S.At);
+  AddOtherTime(Profiles[S.Index].OtherNames, S.Name, S.Played, S.Spectator, S.At);
+  AddOtherTime(Profiles[S.Index].OtherSteams, S.Steam, S.Played, S.Spectator, S.At);
+  AddOtherTime(Profiles[S.Index].OtherHWIDs, S.Hwid, S.Played, S.Spectator, S.At);
+  AddOtherTime(Profiles[S.Index].OtherIPs, S.IP, S.Played, S.Spectator, S.At);
+  NoteVisitLocked(S.Index, S.VisitName, S.Hwid, S.IP, S.Played + S.Spectator, S.At, S.Conf, S.Flags, S.Country);
+end;
+
+{ AF-11: one sample of the play time of a player (every minute, at a change of team, at a leave)
+  in one call: the seconds of the account, of the name, Steam id, computer and address the last
+  login wrote, and the visit under VisitName. The game thread waits 20 ms at most for the
+  location and the lock together; when a worker holds the profiles longer, the sample waits
+  whole, with its moment, and goes in when anybody takes the profiles next (64 at most: then it
+  waits for the lock after all). Play and spectating stay apart. }
+procedure Add_Time_Sample(Index: Integer; Name, Steam, Hwid, IP, VisitName: PChar; TimePlayed, TimeSpectator: Integer); cdecl;
+var
+  S: TPendingSample;
+  Start: Int64;
+  GeoIdx, Left: Integer;
+  Where: string;
+begin
+  try
+    if Index < 0 then Exit;
+    Start := MicroClock;
+    S.Index := Index;
+    S.Played := TimePlayed;
+    S.Spectator := TimeSpectator;
+    S.At := Now;
+    { an entry holds MAX_STRING_LEN letters: a longer value is found by what was kept of it }
+    S.Name := Copy(string(Name), 1, MAX_STRING_LEN);
+    S.Steam := Copy(string(Steam), 1, MAX_STRING_LEN);
+    S.Hwid := Copy(string(Hwid), 1, MAX_STRING_LEN);
+    S.IP := Copy(string(IP), 1, MAX_STRING_LEN);
+    S.VisitName := string(VisitName);
+    S.Conf := 0;
+    S.Flags := 0;
+    S.Country := '';
+    Where := '';
+    if GrabLock(GeoCritSec, 20) then
+    try
+      GeoIdx := FindGeoIndex(S.IP);
+      S.Conf := VisitConfidence(GeoIdx, S.Flags, S.Country, Where);
+    finally LeaveCriticalSection(GeoCritSec); end;
+    Left := 20 - Integer((MicroClock - Start) div 1000);
+    if Left < 0 then Left := 0;
+    if not GrabProfiles(Left) then
+    begin
+      SampleApply := @ApplyTimeSample;
+      if QueueSample(S) then Exit;
+      LockProfiles;
+    end;
+    try
+      ApplyTimeSample(S);
+    finally UnlockProfiles; end;
+  except
+    ExportFailed('Add_Time_Sample');
   end;
 end;
 
@@ -552,6 +619,8 @@ end;
   without Steam when the player has Steam, since an account with a Steam account of its own
   belongs to somebody else. Nothing known: a new account. The number returned is the place of
   the account in the list, which never moves while the server runs. }
+procedure ForgetVerdictsOf(Index: Integer); forward;
+
 function Login_Player(Name, SteamID, HWID, IP: PChar; IncLoginCount: Boolean): Integer; cdecl;
 var
   i, j, FoundIdx: Integer;
@@ -570,6 +639,8 @@ begin
     if (SSteam = 'S0') or (SSteam = '0') then SSteam := '';
 
     LoginResult_Flags := 0; LoginResult_NameIdx := -1; LoginResult_SteamIdx := -1; LoginResult_HWIDIdx := -1; LoginResult_IPIdx := -1;
+    LoginRestIdx := -1;
+    LoginRest[KIND_NAME] := ''; LoginRest[KIND_STEAM] := ''; LoginRest[KIND_HWID] := ''; LoginRest[KIND_IP] := '';
     { 2.2.0: the demo recorder of the server (no computer, the address 0.0.0.0, which no real
       client joins from) never gets an account; the script leaves it out as well (IsDemoRecorder) }
     if IsRecorderLogin(SHWID, SIP) then Exit;
@@ -628,6 +699,9 @@ begin
         SetLength(Profiles[FoundIdx].OtherHWIDs, 0); SetLength(Profiles[FoundIdx].OtherIPs, 0);
         SetLength(Profiles[FoundIdx].Visits, 0);
         FillChar(Profiles[FoundIdx].Steam, SizeOf(TSteamInfo), 0);
+        { AF-27: nor a decision about the number left over from before (Engine = local or mirror;
+          with the shared database a number is never given again) }
+        ForgetVerdictsOf(FoundIdx);
         Profiles[FoundIdx].Profile.RegisterTime := Now;
         LoginResult_Flags := LoginResult_Flags or 16;
       end;
@@ -642,25 +716,32 @@ begin
 
       { empty values are not data: they would make every later player with an empty field
         look like the same account }
+      { a value that was there and active is not counted without IncLoginCount (bits 1, 2, 4, 8 of
+        LoginResult_Flags: added now, counted as 1) - kept for Count_Login_Rest }
       if SName <> '' then begin
         ShouldInc := IncLoginCount or (SName <> GetProfileActiveName(FoundIdx));
         LoginResult_NameIdx := UpdateOrAddOther(FoundIdx, KIND_NAME, SName, ShouldInc);
+        if not ShouldInc and ((LoginResult_Flags and 1) = 0) then LoginRest[KIND_NAME] := SName;
       end;
 
       if SSteam <> '' then begin
         ShouldInc := IncLoginCount or (SSteam <> GetProfileActiveSteam(FoundIdx));
         LoginResult_SteamIdx := UpdateOrAddOther(FoundIdx, KIND_STEAM, SSteam, ShouldInc);
+        if not ShouldInc and ((LoginResult_Flags and 2) = 0) then LoginRest[KIND_STEAM] := SSteam;
       end;
 
       if SHWID <> '' then begin
         ShouldInc := IncLoginCount or (SHWID <> GetProfileActiveHWID(FoundIdx));
         LoginResult_HWIDIdx := UpdateOrAddOther(FoundIdx, KIND_HWID, SHWID, ShouldInc);
+        if not ShouldInc and ((LoginResult_Flags and 4) = 0) then LoginRest[KIND_HWID] := SHWID;
       end;
 
       if SIP <> '' then begin
         ShouldInc := IncLoginCount or (SIP <> GetProfileActiveIP(FoundIdx));
         LoginResult_IPIdx := UpdateOrAddOther(FoundIdx, KIND_IP, SIP, ShouldInc);
+        if not ShouldInc and ((LoginResult_Flags and 8) = 0) then LoginRest[KIND_IP] := SIP;
       end;
+      LoginRestIdx := FoundIdx;
 
       if SName <> '' then SetProfileActiveName(FoundIdx, SName);
       if SSteam <> '' then SetProfileActiveSteam(FoundIdx, SSteam);
@@ -739,6 +820,53 @@ begin
   if Best >= 0 then Result := GetOtherDataString(Arr[Best]);
 end;
 
+{ AF-17: a correction moved a player into ProfileIdx. Login_Player has counted there the values it
+  added or that were not the active ones; this counts the ones that were active there (LoginRest),
+  so every value of the login is counted exactly once - a second Login_Player with IncLoginCount
+  counted the first ones twice. Only right after the Login_Player that found ProfileIdx. The
+  number of values counted. }
+function Count_Login_Rest(ProfileIdx: Integer): Integer; cdecl;
+var
+  k: Integer;
+begin
+  Result := 0;
+  try
+    LockProfiles;
+    try
+      if (ProfileIdx < 0) or (ProfileIdx >= ProfileCount) or (ProfileIdx <> LoginRestIdx) then Exit;
+      SharedTouch(ProfileIdx);
+      for k := KIND_NAME to KIND_IP do
+        if LoginRest[k] <> '' then
+        begin
+          UpdateOrAddOther(ProfileIdx, k, LoginRest[k], True);
+          LoginRest[k] := '';
+          Inc(Result);
+        end;
+      LoginRestIdx := -1;
+      MarkDirty(ProfileIdx);
+    finally UnlockProfiles; end;
+  except
+    ExportFailed('Count_Login_Rest');
+    Result := 0;
+  end;
+end;
+
+{ AF-18: after an entry went out, the newest one left carries the mark of the last use again -
+  exactly one in a list that is not empty, as before the login that added the other (its date and
+  count were never touched by it). The caller holds ProfilesCritSec. }
+procedure MarkLastUsedNewest(var Arr: TBinaryOtherDataArray);
+var
+  k, Best: Integer;
+begin
+  Best := -1;
+  for k := 0 to High(Arr) do
+  begin
+    Arr[k].LastUsed := 0;
+    if (Best < 0) or (Arr[k].LastUsedDate >= Arr[Best].LastUsedDate) then Best := k;
+  end;
+  if Best >= 0 then Arr[Best].LastUsed := 1;
+end;
+
 { The script asks for this when a join turned out to be another account (a correction): what
   that join added to the old account goes again - with Flags as Login_Player gave them, 1 the
   name, 4 the computer, 8 the address - and what it only counted is counted back. A Steam id is
@@ -768,6 +896,7 @@ begin
          if (Flags and 1) <> 0 then begin
             RemoveOtherData(Profiles[ProfileIdx].OtherNames, FoundIdx);
             MarkFirstUsed(Profiles[ProfileIdx].OtherNames);
+            MarkLastUsedNewest(Profiles[ProfileIdx].OtherNames);
          end else begin
             if Profiles[ProfileIdx].OtherNames[FoundIdx].LoginCount > 0 then
                Dec(Profiles[ProfileIdx].OtherNames[FoundIdx].LoginCount);
@@ -783,6 +912,7 @@ begin
          if (Flags and 4) <> 0 then begin
             RemoveOtherData(Profiles[ProfileIdx].OtherHWIDs, FoundIdx);
             MarkFirstUsed(Profiles[ProfileIdx].OtherHWIDs);
+            MarkLastUsedNewest(Profiles[ProfileIdx].OtherHWIDs);
             IndexRemove(HwidIndex, SHWID, ProfileIdx);
             { the account showed a computer it no longer has }
             if GetProfileActiveHWID(ProfileIdx) = Copy(SHWID, 1, 31) then
@@ -802,6 +932,7 @@ begin
          if (Flags and 8) <> 0 then begin
             RemoveOtherData(Profiles[ProfileIdx].OtherIPs, FoundIdx);
             MarkFirstUsed(Profiles[ProfileIdx].OtherIPs);
+            MarkLastUsedNewest(Profiles[ProfileIdx].OtherIPs);
             IndexRemove(IpIndex, SIP, ProfileIdx);
             IndexRemove(Net24Index, Net24Of(SIP), ProfileIdx);
             { and an address it no longer has }
@@ -848,6 +979,7 @@ var
   MaintDroppedNames: Integer = 0;
   MaintDroppedHwids: Integer = 0;
   MaintDroppedGeo: Integer = 0;
+  MaintDroppedVisits: Integer = 0;
   MaintDroppedProfiles: Integer = 0;
   { 2.2.0: accounts of the demo recorder emptied (IsRecorderAccount) }
   MaintDroppedRecorders: Integer = 0;
@@ -993,9 +1125,9 @@ end;
 
 var
   { 2.2.0: the addresses whose place the cleanup forgot, for the exchange thread to take out of
-    af_db_geo as well (af_web.inc), and the oldest limit they were forgotten by; GeoCritSec }
+    af_db_geo as well (af_web.inc), each with the limit it was forgotten by (in minutes, in its
+    Objects); GeoCritSec }
   GeoForgotten: TStringList = nil;
-  GeoForgottenLimit: Double = 0;
 
 const
   GEO_FORGOTTEN_MAX = 100000;
@@ -1018,6 +1150,7 @@ begin
   MaintDroppedNames := 0;
   MaintDroppedHwids := 0;
   MaintDroppedGeo := 0;
+  MaintDroppedVisits := 0;
   MaintDroppedProfiles := 0;
   MaintDroppedRecorders := 0;
   MaintProfiles := 0;
@@ -1074,6 +1207,8 @@ begin
           Inc(MaintDroppedHwids, k);
           Inc(Dropped, k);
           TrimVisits(i);
+          { AF-02: the visits cut count in the report too }
+          Inc(MaintDroppedVisits, Visits - Length(Profiles[i].Visits));
           Profiles[i].Profile.OtherIPsCount := Length(Profiles[i].OtherIPs);
           Profiles[i].Profile.OtherNamesCount := Length(Profiles[i].OtherNames);
           Profiles[i].Profile.OtherHWIDsCount := Length(Profiles[i].OtherHWIDs);
@@ -1112,11 +1247,10 @@ begin
           if SharedOn and (GeoCache[k].IP[0] <> #0) then
           begin
             if GeoForgotten = nil then GeoForgotten := TStringList.Create;
+            { AF-23: each address keeps the limit of its own run, in minutes (one limit for all
+              of them was the oldest one, and an address of a later run outlived it in SQL) }
             if GeoForgotten.Count < GEO_FORGOTTEN_MAX then
-            begin
-              if (GeoForgotten.Count = 0) or (Limit < GeoForgottenLimit) then GeoForgottenLimit := Limit;
-              GeoForgotten.Add(string(GeoCache[k].IP));
-            end;
+              GeoForgotten.AddObject(string(GeoCache[k].IP), TObject(PtrInt(Trunc(Limit * 1440))));
           end;
           Continue;
         end;
@@ -1139,10 +1273,11 @@ begin
     SetMaintReport(Format('cleanup: nothing trimmed - %s; %d unused profiles dropped%s, %d profiles left',
       [RetHoldText, MaintDroppedProfiles, Rec, MaintProfiles]))
   else
-    SetMaintReport(Format('cleanup: %d addresses, %d names, %d computers, %d locations and %d unused ' +
+    SetMaintReport(Format('cleanup: %d addresses, %d names, %d computers, %d visits, %d locations and %d unused ' +
       'profiles dropped%s, %d profiles left',
-      [MaintDroppedIPs, MaintDroppedNames, MaintDroppedHwids, MaintDroppedGeo, MaintDroppedProfiles, Rec, MaintProfiles]));
-  MaintChanged := (MaintDroppedIPs + MaintDroppedNames + MaintDroppedHwids + MaintDroppedGeo +
+      [MaintDroppedIPs, MaintDroppedNames, MaintDroppedHwids, MaintDroppedVisits, MaintDroppedGeo, MaintDroppedProfiles,
+       Rec, MaintProfiles]));
+  MaintChanged := (MaintDroppedIPs + MaintDroppedNames + MaintDroppedHwids + MaintDroppedVisits + MaintDroppedGeo +
     MaintDroppedProfiles + MaintDroppedRecorders) > 0;
 end;
 

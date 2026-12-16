@@ -232,7 +232,7 @@ end;
 { what the two libraries read from one file; '' when they agree }
 function Differences(const Text: AnsiString): string;
 var
-  P: string;
+  P, NM, OM: string;
   k: LongInt;
   A, B: LongInt;
 begin
@@ -247,12 +247,15 @@ begin
     B := OInt(PChar(OLD_INT_NAMES[k]));
     if A <> B then
     begin
-      Result := Format('%s: 2.2.0 %d, 2.1.1 %d', [OLD_INT_NAMES[k], A, B]);
+      Result := Format('%s: 2.2.1 %d, 2.1.1 %d', [OLD_INT_NAMES[k], A, B]);
       Exit;
     end;
   end;
-  if StrPas(NStr(PChar('message'))) <> StrPas(OStr(PChar('message'))) then
-    Result := 'message: "' + StrPas(NStr(PChar('message'))) + '" / "' + StrPas(OStr(PChar('message'))) + '"'
+  NM := StrPas(NStr(PChar('message')));
+  OM := StrPas(OStr(PChar('message')));
+  { 2.2.1 names the retention keys without a valid value after the counts 2.1.1 gives (trimming paused) }
+  if (NM <> OM) and not ((Copy(NM, 1, Length(OM)) = OM) and (Pos('; no valid value for ', NM) = Length(OM) + 1)) then
+    Result := 'message: "' + NM + '" / "' + OM + '"'
   else if StrPas(NStr(PChar('databasefile'))) <> StrPas(OStr(PChar('databasefile'))) then
     Result := 'databasefile: "' + StrPas(NStr(PChar('databasefile'))) + '" / "' + StrPas(OStr(PChar('databasefile'))) + '"';
 end;
@@ -415,7 +418,7 @@ begin
       end;
     end;
     if First <> '' then Note(First);
-    Check(Format('%d files are read by 2.2.0 exactly as by 2.1.1 (values, out of range, unknown)', [n]),
+    Check(Format('%d files are read by 2.2.1 exactly as by 2.1.1 (values, out of range, unknown)', [n]),
       (Bad = 0) and (n > 600));
   finally Files.Free; end;
 end;
@@ -850,6 +853,18 @@ begin
   RunMaint(True);
   R := StrPas(MaintReport());
   Check('Engine = local: the cleanup runs as before', Pos('cleanup: 0 addresses, 0 names', R) = 1);
+  Check('and counts the visits it cuts (AF-02)', Pos(' computers, 0 visits, ', R) > 0);
+  { AF-01: a limit of keeping data that is no number, or empty, holds the cutting and is named }
+  LoadNew('VisitKeepCount = 10O' + #13#10 + 'AddressDays =' + #13#10);
+  RunMaint(True);
+  R := StrPas(MaintReport());
+  Check('a typo in VisitKeepCount and an empty AddressDays: nothing is cut, both named (' + R + ')',
+    Pos('cleanup: nothing trimmed - trimming paused: settings.ini has no valid value for AddressDays, VisitKeepCount', R) = 1);
+  LoadNew('VisitKeepCount = 10O' + #13#10 + 'VisitKeepCount = 100' + #13#10);
+  RunMaint(True);
+  R := StrPas(MaintReport());
+  Check('a later valid line of the key ends the hold', Pos('cleanup: 0 addresses, 0 names', R) = 1);
+  LoadNew('');
 end;
 
 { ---------------- 8. the mark of the server in a visit ---------------- }
@@ -1107,7 +1122,7 @@ begin
     OStr := TGetStr(Bind(OldLib, 'Get_Setting_Str'));
   end;
   Tidy;
-  Check('the version is 2.2.0, and no change of the settings yet (Get_Settings_Gen 0)', SettingsGen() = 0);
+  Check('the version is 2.2.1, and no change of the settings yet (Get_Settings_Gen 0)', SettingsGen() = 0);
 
   TestSameReading;
   TestWebsiteKeys;

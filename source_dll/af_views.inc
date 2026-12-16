@@ -759,7 +759,7 @@ begin
     Say(Slot, CLR_ERROR, 'No such account.');
     Exit;
   end;
-  SayHeader(Slot, 'Account #' + IntToStr(Idx) + ': ' + R^.ActiveName);
+  SayHeader(Slot, 'Account #' + IntToStr(Idx) + DatabaseNumberText(Idx) + ': ' + R^.ActiveName);
   Say(Slot, CLR_MAIN, Pad('First seen', 14, 0) + ': ' + DateTimeText(R^.RegisterTime) +
       '    ' + Pad('Last seen', 12, 0) + ': ' + DateTimeText(R^.LastPlayedTime));
   Say(Slot, CLR_MAIN, Pad('Time played', 14, 0) + ': ' + SecondsText(R^.TimePlayed) +

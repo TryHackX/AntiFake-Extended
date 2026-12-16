@@ -520,6 +520,15 @@ type
   TPendingTime = record
     Index: Integer;
     Played, Spectator: Int64;
+    At: Double;
+  end;
+  { AF-11: one sample of Add_Time_Sample - the seconds of an account, of its name, Steam id,
+    computer and address, and its visit - waits whole, with the moment it was taken }
+  TPendingSample = record
+    Index, Played, Spectator, Conf: Integer;
+    Flags: Byte;
+    At: Double;
+    Name, Steam, Hwid, IP, VisitName, Country: string;
   end;
 
 const
@@ -529,16 +538,35 @@ var
   PendingTimeCS: TRTLCriticalSection;
   PendingTime: array[0..PENDING_TIME_MAX - 1] of TPendingTime;
   PendingTimeCount: LongInt = 0;
+  PendingSamples: array[0..PENDING_TIME_MAX - 1] of TPendingSample;
+  PendingSampleCount: LongInt = 0;
+  { ApplyTimeSample of af_exports.inc, set by Add_Time_Sample before it queues anything (the
+    test programs that take this file alone have no af_exports.inc) }
+  SampleApply: procedure(const S: TPendingSample) = nil;
 
-{ the seconds of one account, into the account; the caller holds ProfilesCritSec }
-procedure ApplyPlayTime(Index: Integer; Played, Spectator: Int64);
+{ the seconds of one account, into the account, played until At; the caller holds
+  ProfilesCritSec }
+procedure ApplyPlayTime(Index: Integer; Played, Spectator: Int64; At: Double);
 begin
   if (Index < 0) or (Index >= ProfileCount) then Exit;
   SharedTouch(Index);
   Inc(Profiles[Index].Profile.TimePlayed, Played);
   Inc(Profiles[Index].Profile.TimeOnSpectator, Spectator);
-  Profiles[Index].Profile.LastPlayedTime := Now;
+  Profiles[Index].Profile.LastPlayedTime := At;
   MarkDirty(Index);
+end;
+
+{ keeps a whole sample for the next one who takes the profiles; False only when 64 wait already }
+function QueueSample(const S: TPendingSample): Boolean;
+begin
+  Result := False;
+  EnterCriticalSection(PendingTimeCS);
+  try
+    if PendingSampleCount >= PENDING_TIME_MAX then Exit;
+    PendingSamples[PendingSampleCount] := S;
+    Inc(PendingSampleCount);
+    Result := True;
+  finally LeaveCriticalSection(PendingTimeCS); end;
 end;
 
 { keeps the seconds of one account for the next one who takes the profiles; False only when
@@ -555,6 +583,7 @@ begin
       begin
         Inc(PendingTime[k].Played, Played);
         Inc(PendingTime[k].Spectator, Spectator);
+        PendingTime[k].At := Now;
         Result := True;
         Exit;
       end;
@@ -562,6 +591,7 @@ begin
     PendingTime[PendingTimeCount].Index := Index;
     PendingTime[PendingTimeCount].Played := Played;
     PendingTime[PendingTimeCount].Spectator := Spectator;
+    PendingTime[PendingTimeCount].At := Now;
     Inc(PendingTimeCount);
     Result := True;
   finally LeaveCriticalSection(PendingTimeCS); end;
@@ -571,17 +601,25 @@ end;
   without the lock: a line that comes a moment later goes with the next taker. }
 procedure DrainPlayTime;
 var
-  k, n: Integer;
+  k, n, m: Integer;
   Taken: array[0..PENDING_TIME_MAX - 1] of TPendingTime;
+  Samples: array of TPendingSample;
 begin
-  if PendingTimeCount <= 0 then Exit;
+  if (PendingTimeCount <= 0) and (PendingSampleCount <= 0) then Exit;
+  Samples := nil;
   EnterCriticalSection(PendingTimeCS);
   try
     n := PendingTimeCount;
     for k := 0 to n - 1 do Taken[k] := PendingTime[k];
     PendingTimeCount := 0;
+    m := PendingSampleCount;
+    SetLength(Samples, m);
+    for k := 0 to m - 1 do Samples[k] := PendingSamples[k];
+    PendingSampleCount := 0;
   finally LeaveCriticalSection(PendingTimeCS); end;
-  for k := 0 to n - 1 do ApplyPlayTime(Taken[k].Index, Taken[k].Played, Taken[k].Spectator);
+  for k := 0 to n - 1 do ApplyPlayTime(Taken[k].Index, Taken[k].Played, Taken[k].Spectator, Taken[k].At);
+  if Assigned(SampleApply) then
+    for k := 0 to m - 1 do SampleApply(Samples[k]);
 end;
 
 { ---------------- the profiles: the game thread goes first ----------------
@@ -614,7 +652,7 @@ end;
 procedure TakenProfiles;
 begin
   Inc(ProfilesDepth);
-  if PendingTimeCount > 0 then
+  if (PendingTimeCount > 0) or (PendingSampleCount > 0) then
     try
       DrainPlayTime;
     except

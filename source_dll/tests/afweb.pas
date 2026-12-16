@@ -655,7 +655,7 @@ begin
   Check('the tables of a website are made', WaitSql('SELECT COUNT(*) FROM information_schema.tables WHERE ' +
     'table_schema = DATABASE() AND table_name IN (''af_web_servers'', ''af_web_requests'', ''af_web_shared'')', '3', 10));
   Check('the layout of the accounts is in af_db_meta (format 6)', Scalar('SELECT value FROM af_db_meta WHERE name = ''format''') = '6');
-  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.2.0'' ' +
+  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.2.1'' ' +
     'AND name = ''afweb server 11'' AND port = 23011 AND data_format = 6 AND codepage = 1250 AND settings IS NOT NULL AND ' +
     'status IS NOT NULL AND started_at IS NOT NULL AND seen_at IS NOT NULL', '1', 15));
   Check('with its limits', Scalar('SELECT retention FROM af_web_servers WHERE server_id = 11') =
@@ -685,7 +685,7 @@ begin
   Check('and its status as JSON', Ok);
   Check('WebState = 0 (server 12): only the limits, no name, no settings, no status', WaitSql('SELECT COUNT(*) FROM ' +
     'af_web_servers WHERE server_id = 12 AND name IS NULL AND port = 0 AND settings IS NULL AND status IS NULL AND ' +
-    'retention LIKE ''AddressDays=180;%'' AND version = ''2.2.0''', '1', 15));
+    'retention LIKE ''AddressDays=180;%'' AND version = ''2.2.1''', '1', 15));
 
   { a change of settings.ini of one server }
   Notices(A);
@@ -1190,18 +1190,24 @@ begin
 
   { AF220-05: afforget refuses while a server may still run }
   C.Exec('UPDATE af_web_servers SET seen_at = NOW() - INTERVAL 30 SECOND WHERE server_id IN (11, 12)');
+  { AF-34: the change needs the version of the row a preview showed }
   Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1)], Out1);
+  Check('afforget without --dry-run and without --version: the usage', Code = 2);
+  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--version',
+    Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G1]))], Out1);
   Check('afforget refuses while a server of 2.2.0 was seen 30 s ago', (Code = 1) and
     (Pos('Warning: game server 12 was seen', Out1) > 0) and (Pos('Refused: a game server may still run', Out1) > 0));
   { the servers stopped 11 minutes ago, as far as the database can tell }
   C.Exec('UPDATE af_web_servers SET seen_at = NOW() - INTERVAL 11 MINUTE WHERE server_id IN (11, 12)');
   C.Exec('UPDATE af_db_profiles SET updated_at = updated_at - INTERVAL 11 MINUTE WHERE updated_by <> 0');
   C.Exec('INSERT INTO af_db_meta (name, value) VALUES (''joined_94'', 1)');
-  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1)], Out1);
+  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--version',
+    Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G1]))], Out1);
   Check('and while a server that joined publishes nothing (before 2.2.0: it may run)', (Code = 1) and
     (Pos('game server 94 joined the database and publishes nothing', Out1) > 0) and (Pos('Refused:', Out1) > 0));
   C.Exec(Format('UPDATE af_db_profiles SET updated_by = 94, updated_at = NOW() WHERE id = %d', [G3]));
-  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1)], Out1);
+  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--version',
+    Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G1]))], Out1);
   Check('and while a server changed accounts in the last 10 minutes', (Code = 1) and
     (Pos('game server 94 changed accounts ', Out1) > 0) and (Pos('Refused:', Out1) > 0));
   Check('it changed nothing', (Scalar(Format('SELECT LENGTH(data) > 341 FROM af_db_profiles WHERE id = %d', [G1])) = '1') and
@@ -1211,10 +1217,17 @@ begin
   Check('afforget --dry-run: tells what it would do, with the warnings', (Code = 0) and (Pos('"ForgetMe"', Out1) > 0) and
     (Pos('1 decision(s)', Out1) > 0) and (Pos('--dry-run: nothing was changed', Out1) > 0) and
     (Pos('Warning: game server 94', Out1) > 0));
+  Check('and shows what tells the player: the last game and the version of the row', (Pos('last game ', Out1) > 0) and
+    (Pos('version ' + Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G1])) + ')', Out1) > 0));
   Check('and never prints the password', Pos(Password, Out1) = 0);
   Check('and changes nothing', (Scalar(Format('SELECT LENGTH(data) > 341 FROM af_db_profiles WHERE id = %d', [G1])) = '1') and
     (StrToIntDef(Scalar('SELECT value FROM af_db_meta WHERE name = ''seq'''), 0) = Seq0));
-  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--force'], Out1);
+  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--version',
+    IntToStr(StrToInt64Def(Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G1])), 0) + 1), '--force'], Out1);
+  Check('another version than the preview''s: refused, nothing changed', (Code = 1) and (Pos('changed since the preview', Out1) > 0) and
+    (Scalar(Format('SELECT LENGTH(data) > 341 FROM af_db_profiles WHERE id = %d', [G1])) = '1'));
+  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--version',
+    Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G1])), '--force'], Out1);
   Check('afforget --force (every server is stopped, says the one who runs it): the account is forgotten', (Code = 0) and
     (Pos('is forgotten', Out1) > 0));
   C.Exec('DELETE FROM af_db_meta WHERE name = ''joined_94''');
@@ -1226,9 +1239,9 @@ begin
     'AND verdict <> 0', [G1, G1])) = '0');
   Check('with the next number of the database', StrToIntDef(Scalar('SELECT value FROM af_db_meta WHERE name = ''seq'''), 0) =
     Seq0 + 1);
-  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1)], Out1);
+  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--dry-run'], Out1);
   Check('a second time: nothing to do', (Code = 0) and (Pos('nothing to do', Out1) > 0));
-  Code := RunForget(['--settings', A.Ini, '--account', '999999'], Out1);
+  Code := RunForget(['--settings', A.Ini, '--account', '999999', '--dry-run'], Out1);
   Check('an account that does not exist: refused', (Code = 1) and (Pos('There is no account #999999', Out1) > 0));
 
   { the SQL of the README, by hand, for the other account }
@@ -1236,7 +1249,7 @@ begin
   C.Exec('SELECT value INTO @seq FROM af_db_meta WHERE name = ''seq'' FOR UPDATE');
   C.Exec(Format('UPDATE af_db_profiles SET data = UNHEX(REPEAT(''00'', 341)), name = '''', steam = NULL, computer = '''', ' +
     'address = '''', last_played = NULL, time_played = 0, version = version + 1, seq = @seq + 1, updated_by = 0, ' +
-    'updated_at = NOW() WHERE id = %d', [G2]));
+    'updated_at = NOW() WHERE id = %d AND version = %s', [G2, Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G2]))]));
   C.Exec(Format('UPDATE af_db_verdicts SET verdict = 0, decided = GREATEST(decided + 1e0 / 86400, ' +
     'TIMESTAMPDIFF(SECOND, ''1899-12-30'', NOW()) / 86400e0), decided_by = ''forget'', seq = @seq + 1, updated_by = 0 ' +
     'WHERE a = %d OR b = %d', [G2, G2]));

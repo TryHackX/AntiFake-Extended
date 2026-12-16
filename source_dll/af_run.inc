@@ -42,6 +42,21 @@ end;
   account, at most LastVisitsRows rows. A player named after them gets that player's visits.
   Simple: the list of visitors without addresses and places (!lastvisitors); a player gets no
   filter of it either - which of them came through a VPN is a place too. }
+{ AF-21: True (and the asker is told how) when the time of a visit list is said wrong; it used
+  to be taken as the whole history. Text is the time it covers, for the announcing line. }
+function VisitRangeBad(Slot: Integer; const Phrase: string; out Text: string): Boolean;
+var
+  F, T: Double;
+begin
+  ParseVisitRange(Phrase, F, T, Result);
+  Text := VisitRangeText(F, T);
+  if Result then
+  begin
+    Say(Slot, CLR_WARN, 'No such time: 7d, 30d, all or two days in order, for example 2026-09-01..2026-09-20');
+    Say(Slot, CLR_DATA, 'The last day counts whole.');
+  end;
+end;
+
 function RunVisits(Slot: Integer; const Params: string; IsAdmin: Boolean;
   Unique, StatsOnly, ServerWide, Simple: Boolean): Integer;
 var
@@ -85,6 +100,7 @@ begin
         Target := Target + W[i];
       end;
     end;
+    if VisitRangeBad(Slot, Range, Why) then Exit;
 
     Rows := 0;
     if StatsOnly then
@@ -260,7 +276,7 @@ begin
       Say(Slot, CLR_DATA, '  token - the same words in another order');
       Exit;
     end;
-    Algo := 0;
+    Algo := ALGO_LEVENSHTEIN;
     MinLevel := 80;
     SearchAll := False;
     GotLevel := False;
@@ -269,9 +285,9 @@ begin
     if i < W.Count then
     begin
       Word1 := LowerCase(W[i]);
-      if Word1 = 'jaro' then begin Algo := 1; Inc(i); end
-      else if (Word1 = 'token') or (Word1 = 'smart') then begin Algo := 2; Inc(i); end
-      else if Word1 = 'lev' then begin Algo := 0; Inc(i); end;
+      if Word1 = 'jaro' then begin Algo := ALGO_JARO_WINKLER; Inc(i); end
+      else if (Word1 = 'token') or (Word1 = 'smart') then begin Algo := ALGO_TOKEN_SORT; Inc(i); end
+      else if Word1 = 'lev' then begin Algo := ALGO_LEVENSHTEIN; Inc(i); end;
     end;
     if i < W.Count then
       if (StrToIntDef(W[i], -1) >= 0) and (StrToIntDef(W[i], -1) <= 100) then
@@ -671,7 +687,8 @@ begin
       Say(Slot, CLR_WARN, 'Nobody here came from ' + Word1 + ' (no place located so far has that name).');
       Exit;
     end;
-    Say(Slot, CLR_INFO, 'Looking for the players who come from ' + Word1 + '...');
+    if VisitRangeBad(Slot, Rest, Why) then Exit;
+    Say(Slot, CLR_INFO, 'Looking for the players who come from ' + Word1 + ' (' + Why + ')...');
     Result := StartTaskFor(Slot, TASK_VISITS_OF, 0, SORT_COUNT_DOWN, -1, 0, Rest,
       False, False, False, False, False);
     Exit;
@@ -1177,6 +1194,10 @@ begin
       OnlineHwid[Slot] := '';
     finally LeaveCriticalSection(OnlineCS); end;
     Inc(SlotSession[Slot]);
+    { AF-25: the next player on this slot has typed nothing yet (the waits of the server for
+      the heavy lists stay as they are) }
+    LastCmdAt[Slot] := 0;
+    LastHeavyAt[Slot] := 0;
     DropNotices(Slot);
     EnterCriticalSection(MirrorCS);
     try

@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.2.0
+# AntiFake Extended System Advanced 2.2.1
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -25,9 +25,10 @@ and does not get in its way.
 12. [Every setting](#every-setting)
 13. [Building from source](#building-from-source)
 14. [Troubleshooting](#troubleshooting)
-15. [Changes in 2.2.0](#changes-in-220)
-16. [Changes in 2.1.1](#changes-in-211)
-17. [Changes in 2.1](#changes-in-21)
+15. [Changes in 2.2.1](#changes-in-221)
+16. [Changes in 2.2.0](#changes-in-220)
+17. [Changes in 2.1.1](#changes-in-211)
+18. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -97,9 +98,12 @@ password that contains ` ;` itself goes in double quotes (`MysqlPassword` and `S
 lose them; any other value keeps quotes as they are). `SteamApiKey` belongs only in the
 server's own `settings.ini`; never publish it, or the file with it still in there.
 
-At start, the console gets a line like `version 2.2.0, settings read (N out of range, N
+At start, the console gets a line like `version 2.2.1, settings read (N out of range, N
 unknown)`: how many settings.ini lines were outside their range and kept their default, and
-how many were not recognised.
+how many were not recognised. A retention key (`AddressDays`, `MaxAddresses`, `NameDays`,
+`HwidDays`, `VisitKeepDays`, `VisitKeepCount`, `GeoKeepDays`) written with an empty or wrong
+value adds `no valid value for <key>: trimming paused` to that line: nothing is cut until it is
+fixed and the settings are read again. A key that is not there at all keeps its default.
 
 ---
 
@@ -434,7 +438,7 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
 - **While it loads.** Every command except `/antifake` (or `!antifake`) answers "The database
   is still being read; try again in a moment." until the database has been read.
 - **A `/recompile` while people are playing** tells the admins in the game, the console and the
-  log once the database has been read again: `AntiFake Extended 2.2.0: script compiled, database
+  log once the database has been read again: `AntiFake Extended 2.2.1: script compiled, database
   N accounts loaded in X ms` (or `..., but the database could not be read`).
 - **A journal.** Every `JournalSeconds` (10) whatever changed - logins, play time, visits, what
   Steam said - is appended to `nickreg/antifake.jrn`, so a server that is killed loses seconds instead
@@ -591,13 +595,23 @@ on each server until their next start.
 For a player who asks for their data to be removed, with `Engine = mysql` (the tool comes with
 2.2.0; the SQL below works for 2.1.1 as well):
 
-1. Find the account: its number in the game (`#N`, `/statusa <name>`).
+1. Find the account and its number in the database (`N`): `/statusa <name>` shows `Account #N`.
+   An account that came in since the last start of the servers may have another number in the
+   database: `/statusa` (2.2.1) shows it as `(database #N)` - take that number - or says
+   `(not in the database yet)`: wait for the next exchange. After a start of every server the
+   number of the game is the number of the database. Never take a number a server of 2.2.0 shows
+   while the servers run.
 2. Take a dump of the database.
 3. Stop every game server the ordinary way, with the database running: each sends its last
    changes then. A server that stopped with a change of that account it had not sent sends it at
-   its next start - then do step 4 again.
-4. `afforget --settings scripts/AntiFake-Extended/settings.ini --account N --dry-run` says what
-   it would do, and without `--dry-run` does it, in one transaction: the row of the account becomes
+   its next start - then do steps 4 and 5 again.
+4. Look at the account: `afforget --settings scripts/AntiFake-Extended/settings.ini --account N
+   --dry-run` shows its name and what it holds, its Steam account, its last game and the version
+   of its row, and changes nothing. Names repeat: check by the Steam account and the last game that
+   this is the player.
+5. Confirm with that version: `afforget --settings scripts/AntiFake-Extended/settings.ini
+   --account N --version V` does it, in one transaction, only while the row still has the version
+   the preview showed (a changed row is refused: look again): the row of the account becomes
    the empty account of the library (no name, Steam account, computer, address, visit or Steam
    data), every decision of an admin about it is taken back at the time of the database, and both
    get the next number of the database. The password is never printed. It refuses while a game
@@ -611,7 +625,9 @@ For a player who asks for their data to be removed, with `Engine = mysql` (the t
    add `-Pi386 -Tlinux` (and `"-Fu$FPCUNITS/*"` where `build.sh` needs `FPCUNITS`) and, with glibc
    2.34 or newer, `-k--defsym=__libc_csu_init=0 -k--defsym=__libc_csu_fini=0` (the start code of
    FPC 3.2.2 names two functions newer glibc no longer has). By hand, as the owner of the database
-   (`:id` is N + 1):
+   (`:id` is N + 1): first the preview,
+   `SELECT id, name, steam, last_played, version FROM af_db_profiles WHERE id = :id;`, then with
+   the version it showed (`:version`):
 
 ```sql
 START TRANSACTION;
@@ -620,7 +636,8 @@ UPDATE af_db_profiles
    SET data = UNHEX(REPEAT('00', 341)), name = '', steam = NULL, computer = '', address = '',
        last_played = NULL, time_played = 0, version = version + 1, seq = @seq + 1,
        updated_by = 0, updated_at = NOW()
- WHERE id = :id;
+ WHERE id = :id AND version = :version;
+-- one row changed: go on; none: the account changed since the preview - ROLLBACK and look again
 UPDATE af_db_verdicts
    SET verdict = 0, decided_by = 'forget', seq = @seq + 1, updated_by = 0,
        decided = GREATEST(decided + 1e0 / 86400, TIMESTAMPDIFF(SECOND, '1899-12-30', NOW()) / 86400e0)
@@ -632,9 +649,9 @@ COMMIT;
    A decision is taken back as a decision of now: every server sends the decisions of its file
    again at its next start, and of two with the same time the one sent last stays - a decision
    taken back at its old time would come back.
-5. Start the servers. Each reads the database as it is: `/statusa #N` shows an empty account. Its
+6. Start the servers. Each reads the database as it is: `/statusa #N` shows an empty account. Its
    number is never given to anybody else; the player gets a new account at the next join.
-6. What is left: the copies of every server (`nickreg/backup/antifake-*.dat`) until they are
+7. What is left: the copies of every server (`nickreg/backup/antifake-*.dat`) until they are
    rotated (`BackupKeep`) or deleted, the dumps of the database until they expire, and the places
    of the addresses in `af_db_geo`, which name nobody and go after `GeoKeepDays`.
 
@@ -955,6 +972,15 @@ older version (the log says `server N changes accounts but has not published its
 nothing is cut until it publishes its limits. Bring it to 2.2.0 and start it, or - if it is gone
 for good and stopped - retire it ([A website](#a-website)).
 
+**`/storage`: "trimming paused: settings.ini has no valid value for ...".** A retention key of
+this server's settings.ini is empty or wrong. Write a valid value and read the settings again
+(or start the server); until then nothing is cut, and an account keeps at most 200 visits.
+
+**Shared database status "paused: the database went back".** The newest change of the shared
+database is older than what this server had read already - a copy of the database was put
+back. Nothing goes in or out, and the changes of this server wait beside its file. Start every
+server again: each start sends what waited and then reads the database whole.
+
 **"cleanup: waits for the first exchange with the shared database".** With `Engine = mysql` the
 cleanup runs only after this run has reached the database once; `/storage` shows why it has not.
 
@@ -967,6 +993,30 @@ still be wider - a long place, provider or host name - is cut at 98 characters a
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
 
 ---
+
+## Changes in 2.2.1
+
+Upgrading from 2.2.0: the new `antifake.pas` needs the library of 2.2.1 (it asks it for two new
+things), so replace the two together; the script of 2.2.0 still works with the new library.
+`settings.ini` keeps its keys, and the database file, the journal, the record of an account and
+the shared database keep their layout: servers of 2.2.0 and of 2.2.1 work on one database.
+
+- **A retention key with an empty or wrong value** (`AddressDays`, `MaxAddresses`, `NameDays`,
+  `HwidDays`, `VisitKeepDays`, `VisitKeepCount`, `GeoKeepDays`) holds the trimming until it is
+  fixed and names the key; it used to fall back to its default.
+- **A shared database put back from a copy** pauses the exchange of a server of 2.2.1 until it
+  is started again (see [Troubleshooting](#troubleshooting)).
+- **Forgetting an account**: `/statusa` shows the number of the account in the shared database,
+  and `afforget` takes the change only with `--version` from its `--dry-run`.
+- **A file cut short** in one of its sections is refused like a file that cannot be read, and a
+  file the system could not put on the disk does not take the place of the old one.
+- **A correction after a join** takes out only the names the joins of that session added, and
+  what a join left uncounted is counted once; the play time of a minute goes to the library in
+  one call and waits whole when the library is busy; a visit begins when the play began.
+- **Commands**: `/visits` and `/visitsof` refuse a time said wrong, `/visitsof` keeps the time
+  after a country, `sort:time` sorts visits by their length, `/smartsearch` compares every
+  account and keeps the best matches, and `/steam` says the bans are not known until Steam
+  answers.
 
 ## Changes in 2.2.0
 

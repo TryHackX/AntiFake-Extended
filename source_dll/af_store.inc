@@ -27,7 +27,9 @@ begin
           n := Src.Read(Buf, SizeOf(Buf));
           if n > 0 then Dst.WriteBuffer(Buf, n);
         until n <= 0;
-        SyncFileHandle(Dst.Handle);
+        { AF-29: a copy that is not on the disk is no copy }
+        if not SyncFileHandle(Dst.Handle) then
+          raise EInOutError.Create('cannot put ' + Dest + ' on the disk');
       finally Dst.Free; end;
     finally Src.Free; end;
     Result := True;
@@ -600,14 +602,6 @@ begin
   except
     ExportFailed('Journal_Flush');
   end;
-end;
-
-function JournalIsBusy: Boolean;
-begin
-  EnterCriticalSection(JournalCS);
-  try
-    Result := JournalBusy;
-  finally LeaveCriticalSection(JournalCS); end;
 end;
 
 { The script stops (a /recompile or the end of the server). True when everything that changed

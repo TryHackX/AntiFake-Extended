@@ -121,6 +121,9 @@ var
   SharedEver: Boolean = False;
   SharedFailures: Integer = 0;
   SharedLastError: string = '';
+  { AF-12: set when the newest change of the database is older than what this run has read (a
+    restored copy): the exchange stays paused until the next start, which reads it whole }
+  SharedSeqBack: string = '';
   SharedRounds: Int64 = 0;
   SharedWritten: Int64 = 0;
   SharedRead: Int64 = 0;
@@ -564,8 +567,10 @@ begin
         end;
         { on the disk before the rename: a power cut right after it would otherwise leave the
           new name on blocks that were never written, and the next start would refuse the file
-          and take the database as it is, without what waited here }
-        SyncFileHandle(FS.Handle);
+          and take the database as it is, without what waited here (AF-29: not on the disk, the
+          old file stays) }
+        if not SyncFileHandle(FS.Handle) then
+          raise EInOutError.Create('cannot put ' + Name + '.tmp on the disk');
       finally FS.Free; end;
       { in one step: deleting the old one first left a moment without any, and a server killed
         then took the database as it is at its next start, without what waited here }
@@ -1114,7 +1119,8 @@ var
 begin
   EnterCriticalSection(SharedCS);
   try
-    Tell := SharedOnline or (SharedFailures = 0);
+    { a paused exchange (SharedSeqBack) has told the admins once already }
+    Tell := (SharedOnline or (SharedFailures = 0)) and (SharedSeqBack = '');
     SharedOnline := False;
     Inc(SharedFailures);
     SharedLastError := Why;
@@ -1147,6 +1153,29 @@ begin
     Notice(MAX_SLOTS, Settings.ColGood, 'Shared database: it answers again, the changes that waited are in.');
 end;
 
+{ AF-12: the database has a newest change (DbSeq) older than what this run read already (Cursor):
+  a copy of it was put back. What the other servers write now gets numbers this run counts as
+  read, so the exchange pauses - nothing goes in or comes back, the changes of this server wait
+  (beside the file as well) - until every server is started again: a start sends what waits and
+  then reads the database whole. Raises, so the exchange stops where it is. }
+procedure SharedSeqWentBack(DbSeq, Cursor: Int64);
+var
+  Text: string;
+  First: Boolean;
+begin
+  Text := Format('the database went back (its newest change is number %d, this server has read up to %d - ' +
+    'a restored copy?): the exchange is paused and the changes wait here; start every server again, ' +
+    'which reads the database whole', [DbSeq, Cursor]);
+  EnterCriticalSection(SharedCS);
+  try
+    First := SharedSeqBack = '';
+    if First then SharedSeqBack := Text else Text := SharedSeqBack;
+  finally LeaveCriticalSection(SharedCS); end;
+  if First then
+    Notice(MAX_SLOTS, Settings.ColWarn, 'Shared database: ' + Text + '.');
+  raise Exception.Create(Text);
+end;
+
 { One exchange: what changed here goes in, and - with Pull - what the other servers wrote since
   the last one comes back. False (with Why) when the database could not be reached; what was to
   go in waits for the next exchange then. }
@@ -1162,13 +1191,24 @@ var
   B: TMyBatch;
   PC, PB, PR: TProfileData;
   i, k, n, Target, Lo, Hi, LaterN, LastId, ReadCount: Integer;
-  Seq, Version, Top, Since, LastSeq: Int64;
+  Seq, Version, Top, Since, LastSeq, Cursor: Int64;
   Data: AnsiString;
   SeqText, Sid, Where: string;
   Pushed, Linked, Complete, First: Boolean;
 begin
   Result := False;
   Why := '';
+  EnterCriticalSection(SharedCS);
+  try
+    Why := SharedSeqBack;
+    Cursor := SharedPullSeq;
+  finally LeaveCriticalSection(SharedCS); end;
+  { AF-12: paused - what waits stays in the queue (and beside the file) }
+  if Why <> '' then
+  begin
+    SharedFailed(Why);
+    Exit;
+  end;
   SharedCollect(Items, Verd, Geo);
   Pushed := (Length(Items) > 0) or (Length(Verd) > 0) or (Length(Geo) > 0);
   if not Pushed and not Pull then Exit(True);
@@ -1189,6 +1229,9 @@ begin
       try
         { the writers take turns here, and the number of this change is the next one }
         Seq := SharedMeta(C, 'seq', True) + 1;
+        { AF-12: not at the start, whose number of what was read comes from beside the file and
+          which reads the database whole right after }
+        if (Pull or SharedStopping) and (Seq - 1 < Cursor) then SharedSeqWentBack(Seq - 1, Cursor);
         SeqText := MyInt(Seq);
         SetLength(Answers, Length(Items));
         n := 0;
@@ -1345,6 +1388,7 @@ begin
         Since := SharedPullSeq;
       finally LeaveCriticalSection(SharedCS); end;
       Top := SharedMeta(C, 'seq', False);
+      if Top < Since then SharedSeqWentBack(Top, Since);
       if Top > Since then
       begin
         LastSeq := Since;
@@ -1873,6 +1917,7 @@ begin
     SharedEver := False;
     SharedFailures := 0;
     SharedLastError := '';
+    SharedSeqBack := '';
     SharedRounds := 0;
     SharedWritten := 0;
     SharedRead := 0;
@@ -2043,6 +2088,8 @@ begin
       else
         Result := 'starting';
     end
+    else if SharedSeqBack <> '' then
+      Result := 'paused: ' + SharedSeqBack
     else if SharedOnline then
       Result := Format('exchanging every %d s: %d exchanges, %d accounts sent, %d received, the last one at %s',
         [Settings.SyncSeconds, SharedRounds, SharedWritten, SharedRead, FormatDateTime('hh:nn:ss', SharedLastOk)])

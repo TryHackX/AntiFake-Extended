@@ -33,6 +33,7 @@ var
   ReqMobile, ReqProxy, ReqHosting: Integer;
   GeoIdx, IdxOfLoc, RiskOfMatch: Integer;
   FromT, ToT: Double;
+  RangeBad: Boolean;
   CurrentIP, LocStr: string;
   UniqueIPs, LocCounts, TargetGeoSigs: TStringList;
   SigLevel: Integer;
@@ -57,6 +58,20 @@ var
   begin
     if TempCount >= Length(TempResults) then
       SetLength(TempResults, Length(TempResults) * 2 + 64);
+  end;
+
+  { JUNK-04: account c, which shares S (of the kind Kind) with the target, into the answer; the
+    caller holds ProfilesCritSec }
+  procedure AddShared(c: Integer; const S: string; Kind: Integer);
+  begin
+    FoundProfiles.Add(IntToStr(c));
+    Room;
+    TempResults[TempCount].ProfileIndex := c;
+    TempResults[TempCount].DataString := S;
+    TempResults[TempCount].MatchType := Kind;
+    TempResults[TempCount].ActiveName := GetProfileActiveName(c);
+    TempResults[TempCount].TimePlayed := Profiles[c].Profile.TimePlayed;
+    Inc(TempCount);
   end;
 
   function GetRisk(GIdx: Integer): Integer;
@@ -102,7 +117,9 @@ begin
 
   try
       { inside the try: whatever it meets, the finally below marks the search as done }
-      ParseVisitRange(FTask.SearchPhrase, FromT, ToT);
+      { a time said wrong lists nothing (the commands refuse it before this; AF-21) }
+      ParseVisitRange(FTask.SearchPhrase, FromT, ToT, RangeBad);
+      if RangeBad then begin FromT := 1; ToT := 1; end;
       LockProfiles;
       try
         MaxIdx := ProfileCount - 1;
@@ -375,15 +392,7 @@ begin
 
                                 { the row says what matched and which value it was: the view
                                   used to say NAME for every row and repeat the name after it }
-                                if Found then begin
-                                  FoundProfiles.Add(IntToStr(c)); Room;
-                                  TempResults[TempCount].ProfileIndex := c;
-                                  TempResults[TempCount].DataString := MatchedStr;
-                                  TempResults[TempCount].MatchType := KIND_NAME;
-                                  TempResults[TempCount].ActiveName := GetProfileActiveName(c);
-                                  TempResults[TempCount].TimePlayed := Profiles[c].Profile.TimePlayed;
-                                  Inc(TempCount);
-                                end;
+                                if Found then AddShared(c, MatchedStr, KIND_NAME);
                               finally UnlockProfiles; end;
 
                               if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
@@ -415,15 +424,7 @@ begin
                                   Found := False;
                                   for d := 0 to Length(Profiles[c].OtherSteams) - 1 do
                                     if (GetOtherDataString(Profiles[c].OtherSteams[d]) = CheckStr) then begin Found := True; Break; end;
-                                  if Found then begin
-                                    FoundProfiles.Add(IntToStr(c)); Room;
-                                    TempResults[TempCount].ProfileIndex := c;
-                                    TempResults[TempCount].DataString := CheckStr;
-                                    TempResults[TempCount].MatchType := KIND_STEAM;
-                                    TempResults[TempCount].ActiveName := GetProfileActiveName(c);
-                                    TempResults[TempCount].TimePlayed := Profiles[c].Profile.TimePlayed;
-                                    Inc(TempCount);
-                                  end;
+                                  if Found then AddShared(c, CheckStr, KIND_STEAM);
                                 finally UnlockProfiles; end;
                                 if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
                                 { the loop over the profiles already gives the game
@@ -456,15 +457,7 @@ begin
                                   Found := False;
                                   for d := 0 to Length(Profiles[c].OtherHWIDs) - 1 do
                                     if (GetOtherDataString(Profiles[c].OtherHWIDs[d]) = CheckStr) then begin Found := True; Break; end;
-                                  if Found then begin
-                                    FoundProfiles.Add(IntToStr(c)); Room;
-                                    TempResults[TempCount].ProfileIndex := c;
-                                    TempResults[TempCount].DataString := CheckStr;
-                                    TempResults[TempCount].MatchType := KIND_HWID;
-                                    TempResults[TempCount].ActiveName := GetProfileActiveName(c);
-                                    TempResults[TempCount].TimePlayed := Profiles[c].Profile.TimePlayed;
-                                    Inc(TempCount);
-                                  end;
+                                  if Found then AddShared(c, CheckStr, KIND_HWID);
                                 finally UnlockProfiles; end;
                                 if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
                                 { the loop over the profiles already gives the game
@@ -501,15 +494,7 @@ begin
                                     else Found := MatchedStr = CheckStr;
                                     if Found then Break;
                                   end;
-                                  if Found then begin
-                                    FoundProfiles.Add(IntToStr(c)); Room;
-                                    TempResults[TempCount].ProfileIndex := c;
-                                    TempResults[TempCount].DataString := MatchedStr;
-                                    TempResults[TempCount].MatchType := KIND_IP;
-                                    TempResults[TempCount].ActiveName := GetProfileActiveName(c);
-                                    TempResults[TempCount].TimePlayed := Profiles[c].Profile.TimePlayed;
-                                    Inc(TempCount);
-                                  end;
+                                  if Found then AddShared(c, MatchedStr, KIND_IP);
                                 finally UnlockProfiles; end;
                                 if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
                                 { the loop over the profiles already gives the game
@@ -1057,6 +1042,10 @@ begin
             end;
             if TempCount > 1 then QuickSortResults(TempResults, 0, TempCount - 1, SORT_LATEST_DOWN);
             if (FTask.MaxResults > 0) and (TempCount > FTask.MaxResults) then TempCount := FTask.MaxResults;
+            { AF-32: the newest are chosen above (the last N of /lastvisits); they are shown in
+              the order asked for - sort:time was taken and the list stayed by date }
+            if (TempCount > 1) and (FTask.SortMethod <> SORT_LATEST_DOWN) then
+              QuickSortResults(TempResults, 0, TempCount - 1, FTask.SortMethod);
             { the place names are read once per row, from the cache only }
             EnterCriticalSection(GeoCritSec);
             try
@@ -1385,11 +1374,19 @@ begin
                   TempResults[TempCount].TimePlayed := PlayTime;
                   Inc(TempCount);
                 end;
-                if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
+                { AF-31: every account is compared and the best MaxResults are kept - stopping
+                  at the first MaxResults that passed the level left a perfect match further
+                  down the list out of the answer }
+                if (FTask.MaxResults > 0) and (TempCount >= 2 * FTask.MaxResults) then
+                begin
+                  QuickSortBySimilarity(TempResults, 0, TempCount - 1);
+                  TempCount := FTask.MaxResults;
+                end;
                 if (i mod OPTIMIZE_COUNT_ADVANCED = 0) then Sleep(1);
               end;
             finally TargetNames.Free; end;
             if TempCount > 1 then QuickSortBySimilarity(TempResults, 0, TempCount - 1);
+            if (FTask.MaxResults > 0) and (TempCount > FTask.MaxResults) then TempCount := FTask.MaxResults;
           end;
 
         TASK_GEOSEARCH:
@@ -1722,6 +1719,7 @@ var
   Magic, Version: Cardinal;
   i, j, Count, GeoN, VCount, KeptN: Integer;
   TailOk: Boolean;
+  CutSection: string;
   VerdictN: Integer;
   FreshVerdicts, Kept: TVerdictArray;
   Fresh: TProfileArray;
@@ -1861,14 +1859,20 @@ begin
         word: a file written before them simply has none, and an unknown word ends the
         reading. A damaged section ends it as well: the sections carry no length, so the ones
         after it cannot be found and are lost with it. }
+      { AF-28: a section whose magic word was read but whose content is cut short or does not
+        fit is an incomplete reading (CutSection names it): like a file that cannot be read, the
+        file stays as it is and nothing is saved over it - before, the rest went missing without
+        a word and the next save made that final }
       TailOk := Ok;
+      CutSection := '';
       while TailOk and (FS.Size - FS.Position >= SizeOf(Cardinal)) do
       begin
         if not GrabBytes(FS, Magic, SizeOf(Magic)) then Break;
         if Magic = VISITS_MAGIC then
         begin
+          CutSection := 'visits';
           if not (GrabBytes(FS, Count, SizeOf(Count)) and (Count >= 0) and
-                  (Count <= Length(Fresh))) then Break;
+                  (Count <= Length(Fresh))) then begin TailOk := False; Break; end;
           for i := 0 to Count - 1 do
           begin
             if not GrabBytes(FS, VCount, SizeOf(VCount)) then begin TailOk := False; Break; end;
@@ -1892,18 +1896,20 @@ begin
         end
         else if Magic = STEAM_MAGIC then
         begin
+          CutSection := 'Steam';
           if not (GrabBytes(FS, Count, SizeOf(Count)) and (Count >= 0) and
                   (Count <= Length(Fresh)) and
-                  (Int64(Count) * SizeOf(TSteamInfo) <= FS.Size - FS.Position)) then Break;
+                  (Int64(Count) * SizeOf(TSteamInfo) <= FS.Size - FS.Position)) then begin TailOk := False; Break; end;
           for i := 0 to Count - 1 do
             if not GrabBytes(FS, Fresh[i].Steam, SizeOf(TSteamInfo)) then
             begin TailOk := False; Break; end;
         end
         else if Magic = VERDICT_MAGIC then
         begin
+          CutSection := 'decisions';
           if not (GrabBytes(FS, Count, SizeOf(Count)) and (Count >= 0) and
                   (Count <= MAX_VERDICTS) and
-                  (Int64(Count) * SizeOf(TPairVerdict) <= FS.Size - FS.Position)) then Break;
+                  (Int64(Count) * SizeOf(TPairVerdict) <= FS.Size - FS.Position)) then begin TailOk := False; Break; end;
           SetLength(FreshVerdicts, Count);
           VerdictN := Count;
           for i := 0 to Count - 1 do
@@ -1911,7 +1917,17 @@ begin
             begin VerdictN := i; TailOk := False; Break; end;
         end
         else
+        begin
+          { an unknown word ends the reading, as it always did (a section of a newer version) }
+          CutSection := '';
           Break;
+        end;
+        if TailOk then CutSection := '';
+      end;
+      if Ok and not TailOk and (CutSection <> '') then
+      begin
+        Ok := False;
+        LoadNote := LoadNote + '; the ' + CutSection + ' section of the file is cut short (incomplete reading)';
       end;
     finally FS.Free; end;
 
@@ -2223,7 +2239,14 @@ begin
       Spill(True);
       { on the disk before it takes the place of the file: a power cut right after the rename
         left the new name on blocks that were never written }
-      if not Terminated then SyncFileHandle(FS.Handle);
+      if not Terminated and not SyncFileHandle(FS.Handle) then
+      begin
+        { AF-29: a file the system could not put on the disk does not take the place of the old
+          one: the old file and the journal stay, and the save is a failed one }
+        LogEvent('the new database could not be put on the disk (the system refused to flush it): ' +
+          TempPath + ' - the old file stays');
+        raise EInOutError.Create('flush failed');
+      end;
     finally FS.Free; end;
     { a write that was stopped half way is no database: it stays in the .tmp and says so }
     if Terminated then Failed := True

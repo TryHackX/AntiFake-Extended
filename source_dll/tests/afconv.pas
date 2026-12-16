@@ -573,6 +573,22 @@ begin
   StartTask(1, TASK_VISITS, 0, SORT_LATEST_DOWN, -1, 0, PChar('2026-02-31..2026-03-01'), False, False,
     False, False, False);
   Check('a range with a day that does not exist still gets an answer', WaitTask(1, 5000));
+  { AF-21: the command refuses it, half a range and a range back to front, with an example -
+    they used to count the whole history; AF-30: the range after a country counts }
+  Said := Ask(2, 'visitsof', 'PL 2026-02-31..2026-03-01', True);
+  Check('a range with a day that does not exist is refused with an example',
+    Pos('for example 2026-09-01..2026-09-20', Said) > 0);
+  if Pos('for example 2026-09-01..2026-09-20', Said) = 0 then WriteLn(Said);
+  Check('a range back to front is refused',
+    Pos('for example', Ask(2, 'visitsof', 'PL 2026-03-02..2026-03-01', True)) > 0);
+  Check('half a range is refused', Pos('for example', Ask(2, 'visits', '#0 2026-03-01..', True)) > 0);
+  { the visits of this file are from these days: none in February 1999, some at all }
+  Said := Ask(2, 'visitsof', '?? 1999-02-01..1999-02-28', True);
+  Check('the range after the country is the one the search covers', Pos('No results found.', Said) > 0);
+  if Pos('No results found.', Said) = 0 then WriteLn(Said);
+  Said := Ask(2, 'visitsof', '?? all', True);
+  Check('and all of the time finds them', (Said <> '') and (Pos('No results found.', Said) = 0));
+  if (Said = '') or (Pos('No results found.', Said) > 0) then WriteLn(Said);
 
   { what a player is shown of another account: the computers only in part (the whole reach is
     on in the settings above), the admin sees them whole }

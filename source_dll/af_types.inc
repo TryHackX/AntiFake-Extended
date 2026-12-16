@@ -6,16 +6,9 @@ const
   BINARY_MAGIC = $414E5446;
   BINARY_VERSION = 6;   { 6 adds the visit section at the end of the file }
   MAX_STRING_LEN = 64;
-  MAX_PLAYERS = 32;
   { the server console and the remote admin have no player, so they get a context of their own }
   CONSOLE_SLOT = 33;
   MAX_SLOTS = 33;
-  { the geo numbers of the first versions; nothing reads these four any more - the lookups
-    follow [Geo] in settings.ini, with the DEF_GEO_ values below when it says nothing }
-  GEO_CACHE_EXPIRE = 90.0;
-  GEO_MAX_LOOKUPS = 4;        { geo lookups running at the same time }
-  GEO_RETRY_SECONDS = 600;    { an address that could not be located is asked again after 10 minutes }
-  GEO_TIMEOUT_MS = 5000;
 
   KIND_NAME = 0;
   KIND_STEAM = 1;
@@ -35,7 +28,6 @@ const
   SORT_FIRST_UP = 8;
   SORT_FIRST_DOWN = 9;
 
-  TASK_NONE = 0;
   TASK_SEARCH = 1;
   TASK_SEARCHID = 2;
   TASK_PRIVACY = 3;
@@ -88,7 +80,7 @@ const
 
   VISITS_MAGIC = $53545356;   { "VSTS": the visit section at the end of the database }
   DEF_ACTIVE_DAYS = 30;
-  AF_VERSION = '2.2.0';
+  AF_VERSION = '2.2.1';
   { where the data lives (Engine in settings.ini) }
   ENGINE_BIN = 0;      { local: the file alone }
   ENGINE_MIRROR = 1;   { the file, with a copy of it in the database for a website, read back at
@@ -200,7 +192,7 @@ type
     CommunityBan: Byte;
     TradeBan: Byte;
     DaysSinceLastBan: Word;
-    Filler: Word;
+    Filler: Word;                     { bit STEAM_BANS_UNSURE; the rest 0 }
   end;
 
   { one visit of one account: when it started, how long it lasted, and from where }
@@ -251,6 +243,9 @@ type
   end;
 
   { what settings.ini can change; Load_Settings fills it, the script asks for the values it needs }
+  { the numbers of RET_KEYS (af_settings.inc) }
+  TAntiFakeRetBad = set of 0..6;
+
   TAntiFakeSettings = record
     GeoEnabled: Boolean;
     GeoMaxLookups: Integer;
@@ -355,6 +350,9 @@ type
     WebSettings: Boolean;
     WebVerdicts: Boolean;
     WebRetentionFloor: Integer;   { days a request may not go under (1 ... floor - 1 refused) }
+    { the limits of how long data is kept (RET_KEYS of af_settings.inc, by their number) whose line
+      in settings.ini is empty or no valid number: the cutting waits until they are fixed }
+    RetBad: TAntiFakeRetBad;
     Loaded: Boolean;
     Message: string;
   end;
@@ -539,6 +537,10 @@ var
   LoginResult_HWIDIdx: Integer = -1;
   LoginResult_IPIdx: Integer = -1;
   LoginResult_Flags: Integer = 0;
+  { AF-17: the account of the last Login_Player and its values (by KIND_*) that were there and
+    active, so it did not count them: Count_Login_Rest counts them after a correction }
+  LoginRestIdx: Integer = -1;
+  LoginRest: array[KIND_NAME..KIND_IP] of string;
 
   { the end of something that ran in the background, for one slot, as "slot|color|text";
     the script picks these up every tick }

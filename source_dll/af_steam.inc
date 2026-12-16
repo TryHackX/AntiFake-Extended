@@ -8,6 +8,11 @@ const
     4 ... at most an hour }
   STEAM_PAUSE_FIRST = 60;
   STEAM_PAUSE_MAX = 3600;
+  { AF-22: a bit of TSteamInfo.Filler - Steam answered who the account is, but not (yet) what it
+    was banned for: the bans shown are older or none known, and they are asked again after
+    STEAM_BANS_RETRY days, not only after SteamRefreshDays }
+  STEAM_BANS_UNSURE = 1;
+  STEAM_BANS_RETRY = 1 / 24;
 
 var
   { the key Steam refused (or one that is no key at all): nothing is asked with it again until
@@ -195,9 +200,10 @@ var
   Arr: TJSONArray;
   Obj: TJSONObject;
   i, Idx, Created: Integer;
-  Usable, Refused: Boolean;
+  Usable, Refused, BansOk: Boolean;
 begin
   GuardWorkerThread;
+  BansOk := False;
   Got := 0;
   Code := 0;
   Answer := '';
@@ -254,6 +260,8 @@ begin
                   else
                     Profiles[Idx].Steam.Visible := 0;
                   Profiles[Idx].Steam.Fetched := Now;
+                  { until the second question answers for this account }
+                  Profiles[Idx].Steam.Filler := Profiles[Idx].Steam.Filler or STEAM_BANS_UNSURE;
                   MarkDirty(Idx);
                   Inc(SteamAnswered);
                   Inc(Got);
@@ -310,17 +318,22 @@ begin
                   else
                     Profiles[Idx].Steam.TradeBan := 0;
                   if Profiles[Idx].Steam.Fetched = 0 then Profiles[Idx].Steam.Fetched := Now;
+                  Profiles[Idx].Steam.Filler := Profiles[Idx].Steam.Filler and not STEAM_BANS_UNSURE;
                   if string(Profiles[Idx].Steam.SteamId) = '' then
                     SetGeoString(Profiles[Idx].Steam.SteamId, Id);
                   MarkDirty(Idx);
                 end;
               finally UnlockProfiles; end;
             end;
+            BansOk := True;
           end;
         finally
           JData.Free;
         end;
       end;
+      { AF-22: the first answer alone does not clear the error of the batch }
+      if not BansOk then
+        SetSteamError('Steam did not answer what the accounts were banned for; asked again within the hour', False);
     except
       on E: Exception do SetSteamError('the answer could not be read (' + E.Message + ')', False);
     end;
@@ -328,7 +341,8 @@ begin
     EnterCriticalSection(SteamCS);
     try
       SteamBusy := False;
-      if Got > 0 then SteamLastError := '' else Inc(SteamFailed);
+      if (Got > 0) and BansOk then SteamLastError := ''
+      else if Got = 0 then Inc(SteamFailed);
       { no answer at all (no curl, no network, Steam down or asked too often): the next batch
         waits 1, 2, 4 ... minutes instead of following at once }
       if Usable then
@@ -714,7 +728,9 @@ begin
       Idx := ProfileOfId64(Id64);
       if Idx >= 0 then
         Fresh := (Profiles[Idx].Steam.Fetched > 0) and
-                 (Now - Profiles[Idx].Steam.Fetched < Settings.SteamRefreshDays);
+                 (Now - Profiles[Idx].Steam.Fetched < Settings.SteamRefreshDays) and
+                 (((Profiles[Idx].Steam.Filler and STEAM_BANS_UNSURE) = 0) or
+                  (Now - Profiles[Idx].Steam.Fetched < STEAM_BANS_RETRY));
     finally UnlockProfiles; end;
     if Fresh then Exit;
     if not GrabLock(SteamCS, 20) then Exit;
@@ -825,6 +841,11 @@ begin
   Result := False;
   if not GrabProfiles(50) then Exit;
   try
+    { AF-27: a new decision only about two accounts that hold someone - an emptied number (a
+      correction, the cleanup) would pass it on to the next player who gets it; taking an old
+      decision back stays possible }
+    if (Verdict <> VERDICT_NONE) and ((A < 0) or (B < 0) or (A >= ProfileCount) or (B >= ProfileCount) or
+       ProfileIsEmpty(A) or ProfileIsEmpty(B)) then Exit;
     Result := StoreVerdict(A, B, Verdict, string(By));
   finally UnlockProfiles; end;
 end;

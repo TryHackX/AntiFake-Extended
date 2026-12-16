@@ -46,6 +46,8 @@ const
   AFW_LOCK_WAIT = 5;              { seconds a statement here waits for a lock }
   AFW_RETIRE_DAYS = 7;
   AFW_GEO_BATCH = 200;
+  AFW_TIDY_MS = 600000;           { answered requests older than a year: looked for this often }
+  AFW_TIDY_ROWS = 500;            { and at most this many go at a time, the oldest first }
   AFW_ERROR_LOG_MS = 600000;      { the same problem goes to the log once in this time }
   AFW_EXPIRE_MAX = 1000;          { requests expired in one statement }
   AFW_UNANSWERED_MAX = 100;       { answers that could not be written, kept to be written again }
@@ -113,6 +115,7 @@ var
   WebPrepared: Boolean = False;
   WebPrepareAt: QWord = 0;
   WebSwept: Boolean = False;
+  WebTidyAt: QWord = 0;
   WebBeatAt: QWord = 0;
   WebFullRow: Boolean = True;
   WebStartedSent: Boolean = False;
@@ -298,6 +301,7 @@ begin
   for k := 0 to High(RetPeer) do RetPeer[k] := -1;
   WebPrepared := False;
   WebSwept := False;
+  WebTidyAt := 0;
   WebBeatAt := 0;
   WebFullRow := True;
   WebStartedSent := False;
@@ -380,7 +384,8 @@ begin
 end;
 
 { After a start: what this server had taken and not answered when it stopped is answered
-  "unknown" (whether it was done is not known), and the answered requests older than a year go. }
+  "unknown" (whether it was done is not known). Once per run; the old answers go in
+  WebTidyAnswers. }
 procedure WebSweep(C: TMyConnection);
 begin
   try
@@ -389,10 +394,24 @@ begin
       ' WHERE taken_by = ' + WebSid + ' AND result = ''running'' AND applied_at IS NULL');
     if C.AffectedRows > 0 then
       LogEvent('website: ' + IntToStr(C.AffectedRows) + ' request(s) taken before the last stop answered "unknown"');
-    C.Exec('DELETE FROM af_web_requests WHERE applied_at IS NOT NULL AND applied_at < NOW() - INTERVAL 365 DAY LIMIT 1000');
     WebSwept := True;
   except
     on E: Exception do WebFailed('the requests of the last run could not be closed', E);
+  end;
+end;
+
+{ AF-24: the answered requests older than a year go, the oldest first, AFW_TIDY_ROWS every
+  AFW_TIDY_MS - a backlog and the ones that come of age while the server runs alike (it was
+  1000 once after a start, and the rest waited for the next one) }
+procedure WebTidyAnswers(C: TMyConnection);
+begin
+  if (WebTidyAt <> 0) and (GetTickCount64 - WebTidyAt < AFW_TIDY_MS) then Exit;
+  WebTidyAt := GetTickCount64;
+  try
+    C.Exec('DELETE FROM af_web_requests WHERE applied_at IS NOT NULL AND applied_at < NOW() - INTERVAL 365 DAY ' +
+      'ORDER BY applied_at LIMIT ' + IntToStr(AFW_TIDY_ROWS));
+  except
+    on E: Exception do WebError('the old answers to the website could not be taken out: ' + E.Message);
   end;
 end;
 
@@ -1475,27 +1494,35 @@ begin
 end;
 
 { AF-08: the addresses whose place the cleanup forgot go out of af_db_geo too, AFW_GEO_BATCH at a
-  time - unless another server looked one up since (its time is newer than the limit) }
+  time - unless another server looked one up since (its time is newer than the limit). AF-23: a
+  batch holds addresses of one limit (the one of their run), and the limit is checked against
+  the rules of now: kept longer now, the earlier limit of now; held, nothing goes yet. }
 procedure WebForgetGeo(C: TMyConnection);
 var
   Batch: TStringList;
   Limit: Double;
-  k: Integer;
+  k, Keep: Integer;
+  Minutes: PtrInt;
   List: string;
 begin
   if (GeoForgotten = nil) or (GeoForgotten.Count = 0) then Exit;
+  Keep := RetEffective(RET_GEO_DAYS);
+  if (RetentionHold <> HOLD_NONE) or (Keep <= 0) then Exit;
   Batch := TStringList.Create;
   try
     EnterCriticalSection(GeoCritSec);
     try
-      Limit := GeoForgottenLimit;
-      while (GeoForgotten.Count > 0) and (Batch.Count < AFW_GEO_BATCH) do
+      Minutes := PtrInt(GeoForgotten.Objects[GeoForgotten.Count - 1]);
+      while (GeoForgotten.Count > 0) and (Batch.Count < AFW_GEO_BATCH) and
+            (PtrInt(GeoForgotten.Objects[GeoForgotten.Count - 1]) = Minutes) do
       begin
-        Batch.Add(GeoForgotten[GeoForgotten.Count - 1]);
+        Batch.AddObject(GeoForgotten[GeoForgotten.Count - 1], GeoForgotten.Objects[GeoForgotten.Count - 1]);
         GeoForgotten.Delete(GeoForgotten.Count - 1);
       end;
     finally LeaveCriticalSection(GeoCritSec); end;
     if Batch.Count = 0 then Exit;
+    Limit := Minutes / 1440.0;
+    if Now - Keep < Limit then Limit := Now - Keep;
     List := '';
     for k := 0 to Batch.Count - 1 do
     begin
@@ -1513,7 +1540,7 @@ begin
         EnterCriticalSection(GeoCritSec);
         try
           for k := 0 to Batch.Count - 1 do
-            if GeoForgotten.Count < GEO_FORGOTTEN_MAX then GeoForgotten.Add(Batch[k]);
+            if GeoForgotten.Count < GEO_FORGOTTEN_MAX then GeoForgotten.AddObject(Batch[k], Batch.Objects[k]);
         finally LeaveCriticalSection(GeoCritSec); end;
       end;
     end;
@@ -1536,6 +1563,7 @@ begin
     if not WebPrepared and (GetTickCount64 - WebPrepareAt > AFW_PREPARE_RETRY_MS) then WebPrepare(C)
     else if WebUnretirePending then WebUnretire(C);
     if WebPrepared and not WebSwept then WebSweep(C);
+    if WebPrepared and WebSwept then WebTidyAnswers(C);
     Peers := WebReadPeers(C);
     if Peers then WebSharedApply;
     WebBeat(C);

@@ -9,6 +9,7 @@
   record it is given; Settings is the one the library runs on. }
 procedure SetDefaultSettingsTo(var S: TAntiFakeSettings);
 begin
+  S.RetBad := [];
   S.GeoEnabled := True;
   S.GeoMaxLookups := DEF_GEO_MAX_LOOKUPS;
   S.GeoRetrySeconds := DEF_GEO_RETRY_SECONDS;
@@ -180,6 +181,25 @@ begin
   end;
 end;
 
+{ AF-01: a limit of how long data is kept (Key: its number in RET_KEYS). A valid number is taken;
+  an empty value or one that is no valid number keeps the default as SettingInt does, but marks
+  the key in Held, and the cutting waits for a fixed value (RetentionHold) - a typo never cuts
+  more than was meant. A later valid line of the key takes the mark back. }
+function SettingRet(const V: string; Def, Lo, Hi: Integer; var Bad: Integer; var Held: TAntiFakeRetBad; Key: Integer): Integer;
+var
+  T: string;
+begin
+  T := Trim(V);
+  if (T <> '') and TryStrToInt(T, Result) and (Result >= Lo) and (Result <= Hi) then
+  begin
+    Exclude(Held, Key);
+    Exit;
+  end;
+  if T <> '' then Inc(Bad);
+  Include(Held, Key);
+  Result := Def;
+end;
+
 { a password or a key: the spaces around it are not part of it, and one that has to begin or
   end with a space is written in double quotes }
 function SettingSecret(const V: string): string;
@@ -225,10 +245,11 @@ begin
   else if K = 'retryseconds' then S.GeoRetrySeconds := SettingInt(Value, DEF_GEO_RETRY_SECONDS, 10, 86400, Bad)
   else if K = 'timeoutms' then S.GeoTimeoutMs := SettingInt(Value, DEF_GEO_TIMEOUT_MS, 500, 60000, Bad)
   else if K = 'refreshdays' then S.GeoRefreshDays := SettingInt(Value, DEF_GEO_REFRESH_DAYS, 1, 3650, Bad)
-  else if K = 'geokeepdays' then S.GeoKeepDays := SettingInt(Value, DEF_GEO_KEEP_DAYS, 0, 3650, Bad)
+  { the limits of how long data is kept, with their numbers of RET_KEYS (6, 5, 4, 0, 2, 3, 1) }
+  else if K = 'geokeepdays' then S.GeoKeepDays := SettingRet(Value, DEF_GEO_KEEP_DAYS, 0, 3650, Bad, S.RetBad, 6)
   else if K = 'geotextplain' then S.GeoTextPlain := SettingBool(Value, False, Bad)
-  else if K = 'visitkeepcount' then S.VisitKeepCount := SettingInt(Value, DEF_VISIT_KEEP_COUNT, 0, MAX_VISITS_HARD, Bad)
-  else if K = 'visitkeepdays' then S.VisitKeepDays := SettingInt(Value, DEF_VISIT_KEEP_DAYS, 0, 3650, Bad)
+  else if K = 'visitkeepcount' then S.VisitKeepCount := SettingRet(Value, DEF_VISIT_KEEP_COUNT, 0, MAX_VISITS_HARD, Bad, S.RetBad, 5)
+  else if K = 'visitkeepdays' then S.VisitKeepDays := SettingRet(Value, DEF_VISIT_KEEP_DAYS, 0, 3650, Bad, S.RetBad, 4)
   else if K = 'visitcooldownminutes' then S.VisitCooldownMinutes := SettingInt(Value, DEF_VISIT_COOLDOWN_MINUTES, 0, 1440, Bad)
   else if K = 'lastvisitsrows' then S.LastVisitsRows := SettingInt(Value, 500, 10, 5000, Bad)
   else if K = 'commandcooldownseconds' then S.CommandCooldownSeconds := SettingInt(Value, 3, 0, 120, Bad)
@@ -309,10 +330,10 @@ begin
   { at most 30: a question to Steam that hangs is waited for that long, and every second of it
     is a second the end of the server may have to wait }
   else if K = 'steamtimeoutseconds' then S.CurlTimeoutSeconds := SettingInt(Value, 10, 2, 30, Bad)
-  else if K = 'addressdays' then S.AddressDays := SettingInt(Value, DEF_ADDRESS_DAYS, 0, 3650, Bad)
-  else if K = 'namedays' then S.NameDays := SettingInt(Value, DEF_NAME_DAYS, 0, 3650, Bad)
-  else if K = 'hwiddays' then S.HwidDays := SettingInt(Value, DEF_HWID_DAYS, 0, 3650, Bad)
-  else if K = 'maxaddresses' then S.MaxAddresses := SettingInt(Value, DEF_MAX_ADDRESSES, 0, 1000, Bad)
+  else if K = 'addressdays' then S.AddressDays := SettingRet(Value, DEF_ADDRESS_DAYS, 0, 3650, Bad, S.RetBad, 0)
+  else if K = 'namedays' then S.NameDays := SettingRet(Value, DEF_NAME_DAYS, 0, 3650, Bad, S.RetBad, 2)
+  else if K = 'hwiddays' then S.HwidDays := SettingRet(Value, DEF_HWID_DAYS, 0, 3650, Bad, S.RetBad, 3)
+  else if K = 'maxaddresses' then S.MaxAddresses := SettingRet(Value, DEF_MAX_ADDRESSES, 0, 1000, Bad, S.RetBad, 1)
   else if K = 'profiledays' then S.ProfileDays := SettingInt(Value, DEF_PROFILE_DAYS, 0, 3650, Bad)
   { [Website], 2.2.0 }
   else if K = 'webstate' then S.WebState := SettingBool(Value, True, Bad)
@@ -321,11 +342,6 @@ begin
   else if K = 'webretentionfloor' then S.WebRetentionFloor := SettingInt(Value, DEF_WEB_RETENTION_FLOOR, 1, 3650, Bad)
   else
     Inc(Unknown);
-end;
-
-procedure ApplySetting(const Key, Value: string; var Bad, Unknown: Integer);
-begin
-  ApplySettingTo(Settings, Key, Value, Bad, Unknown);
 end;
 
 { The value of a line without the comment behind it. The README writes the settings as
@@ -664,6 +680,7 @@ const
   HOLD_NONE = 0;          { the limits in effect apply }
   HOLD_NOT_READ = 1;      { this run has not read the other servers of the database yet }
   HOLD_PEER = 2;          { server RetHoldServer joined the database and published no limits }
+  HOLD_BAD_SETTING = 3;   { a limit of settings.ini is empty or no valid number (Settings.RetBad), in every engine }
 
 type
   TRetValues = array[0..6] of Integer;
@@ -683,9 +700,30 @@ begin
   Result := SharedOn or ((Settings.MysqlEngine = ENGINE_MYSQL) and (Trim(Settings.MysqlHost) <> ''));
 end;
 
+{ "VisitKeepCount, AddressDays": the limits of S whose value in settings.ini is not valid }
+function RetBadText(const S: TAntiFakeSettings): string;
+var
+  k: Integer;
+begin
+  Result := '';
+  for k := 0 to High(RET_KEYS) do
+    if k in S.RetBad then
+    begin
+      if Result <> '' then Result := Result + ', ';
+      Result := Result + RET_KEYS[k];
+    end;
+end;
+
 function RetentionHold: Integer;
 begin
   Result := HOLD_NONE;
+  { AF-01: a limit whose value is not valid holds the cutting in every engine (the lists keep their
+    most, MAX_VISITS_HARD visits) until settings.ini is fixed }
+  if Settings.RetBad <> [] then
+  begin
+    Result := HOLD_BAD_SETTING;
+    Exit;
+  end;
   if not RetentionShared then Exit;
   if not RetPeersRead then Result := HOLD_NOT_READ
   else if RetHoldServer <> 0 then Result := HOLD_PEER;
@@ -822,6 +860,8 @@ begin
     HOLD_NOT_READ: Result := 'trimming waits for the first exchange with the shared database in this run';
     HOLD_PEER: Result := 'trimming paused: server ' + IntToStr(RetHoldServer) + ' has not published its limits ' +
       '(AntiFake before 2.2.0, or not started since) - nothing is cut until it does or is retired';
+    HOLD_BAD_SETTING: Result := 'trimming paused: settings.ini has no valid value for ' + RetBadText(Settings) +
+      ' - nothing is cut until it is fixed and the settings are read again';
   else
     Result := '';
   end;

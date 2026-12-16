@@ -1,7 +1,7 @@
 unit Antifake;
 
 { =========================================================================================
-  AntiFake Extended System Advanced 2.2.0 - the script side.
+  AntiFake Extended System Advanced 2.2.1 - the script side.
 
   Everything that thinks is in antifake_dll: the profiles, the searching, the visits, the
   Steam lookups, the multi-account score, the storage and every table that is drawn.
@@ -46,14 +46,11 @@ external {$IFDEF WIN32} 'Get_Login_Result@scripts/AntiFake-Extended/antifake_dll
 procedure DLL_Rollback_Profile_Changes(ProfileIdx: Integer; Name, HWID, IP: PChar; Flags: Integer);
 external {$IFDEF WIN32} 'Rollback_Profile_Changes@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Rollback_Profile_Changes@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
-procedure DLL_Add_Profile_Time(Index, TimePlayed, TimeSpectator: Integer);
-external {$IFDEF WIN32} 'Add_Profile_Time@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Add_Profile_Time@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+function DLL_Count_Login_Rest(ProfileIdx: Integer): Integer;
+external {$IFDEF WIN32} 'Count_Login_Rest@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Count_Login_Rest@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
-procedure DLL_Update_Other_Time_Value(Index, Kind: Integer; Value: PChar; TimePlayed, TimeSpectator: Integer);
-external {$IFDEF WIN32} 'Update_Other_Time_Value@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Update_Other_Time_Value@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
-
-procedure DLL_Visit_Note(Index: Integer; Name, Hwid, IP: PChar; AddSeconds: Integer);
-external {$IFDEF WIN32} 'Visit_Note@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Visit_Note@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+procedure DLL_Add_Time_Sample(Index: Integer; Name, Steam, Hwid, IP, VisitName: PChar; TimePlayed, TimeSpectator: Integer);
+external {$IFDEF WIN32} 'Add_Time_Sample@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Add_Time_Sample@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
 procedure DLL_Check_And_Update_Geo(IP: PChar);
 external {$IFDEF WIN32} 'Check_And_Update_Geo@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Check_And_Update_Geo@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
@@ -69,6 +66,9 @@ external {$IFDEF WIN32} 'Start_Save_For@scripts/AntiFake-Extended/antifake_dll.d
 
 function DLL_Is_Save_In_Progress(): Boolean;
 external {$IFDEF WIN32} 'Is_Save_In_Progress@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Is_Save_In_Progress@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
+function DLL_Is_Save_Error(): Boolean;
+external {$IFDEF WIN32} 'Is_Save_Error@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Is_Save_Error@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
 procedure DLL_Cleanup();
 external {$IFDEF WIN32} 'Cleanup@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Cleanup@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
@@ -166,7 +166,7 @@ external {$IFDEF WIN32} 'Get_Settings_Gen@scripts/AntiFake-Extended/antifake_dll
 implementation
 
 const
-  AF_VERSION = '2.2.0';
+  AF_VERSION = '2.2.1';
   INI_FILE = 'scripts/AntiFake-Extended/settings.ini';
   DB_FILE_CONST = 'nickreg/antifake.dat';
   CMD_PREFIX = '/';
@@ -207,6 +207,9 @@ var
   { Soldat lets a player change their nick while they are playing, and that name belongs in
     the account too; this is what the last look saw }
   PlayerLastName: array[1..32] of string;
+  { the names the logins of this session added to its account (one per line, the newest last): a
+    correction takes each of them out, and only them }
+  PlayerAddedNames: array[1..32] of string;
   PlayerGeoTimer: array[1..32] of Integer;
   PlayerTaskPending: array[1..CONSOLE_SLOT] of Boolean;
   PlayerTaskTimer: array[1..CONSOLE_SLOT] of Integer;
@@ -244,6 +247,8 @@ var
 
   DB_FILE: string;
   DatabaseLoaded, DatabaseError, PendingSave: Boolean;
+  { a full write this script started and whose end it has not seen yet }
+  SaveWatch: Boolean;
   { a full write is due and waits for the time of every player to go in first }
   SaveWaitsForTime: Boolean;
   LastSaveTime: Double;
@@ -371,20 +376,16 @@ begin
   PendingSave := True;
   if IsSpec then begin PlayTime := 0; SpecTime := Elapsed; end
   else begin PlayTime := Elapsed; SpecTime := 0; end;
-  DLL_Add_Profile_Time(PlayerProfile[ID], PlayTime, SpecTime);
   { by value, not by place in the list: a rollback or the cleanup moves the entries. The name
     and the Steam id are the ones the last login wrote into the account; a nick changed since
-    then is not in it yet (the minute pass adds it right after this) }
+    then is not in it yet (the minute pass adds it right after this). One call for the account,
+    its entries and the visit: the library waits for its lock once, and when it cannot have it,
+    the whole of it waits there (AF-11) }
   NameStr := PlayerLastName[ID];
   if NameStr = '' then NameStr := Players[ID].Name;
   SteamStr := PlayerSteam[ID];
-  DLL_Update_Other_Time_Value(PlayerProfile[ID], KIND_NAME, PChar(NameStr), PlayTime, SpecTime);
-  if SteamStr <> '' then
-    DLL_Update_Other_Time_Value(PlayerProfile[ID], KIND_STEAM, PChar(SteamStr), PlayTime, SpecTime);
-  DLL_Update_Other_Time_Value(PlayerProfile[ID], KIND_HWID, PChar(Players[ID].HWID), PlayTime, SpecTime);
-  DLL_Update_Other_Time_Value(PlayerProfile[ID], KIND_IP, PChar(Players[ID].IP), PlayTime, SpecTime);
-  DLL_Visit_Note(PlayerProfile[ID], PChar(Players[ID].Name), PChar(Players[ID].HWID),
-                 PChar(Players[ID].IP), Elapsed);
+  DLL_Add_Time_Sample(PlayerProfile[ID], PChar(NameStr), PChar(SteamStr), PChar(Players[ID].HWID),
+                      PChar(Players[ID].IP), PChar(Players[ID].Name), PlayTime, SpecTime);
 end;
 
 { ---------------- a player arrives ---------------- }
@@ -432,6 +433,25 @@ begin
       'recorder - slot ' + IntToStr(ID) + ' "' + Players[ID].Name + '" too: AntiFake does not check them');
 end;
 
+{ AF-16: the names the logins of this session added to Account go out of it, the newest first }
+procedure RollbackAddedNames(ID: Byte; Account: Integer);
+var
+  Rest, Name, None: string;
+  P: Integer;
+begin
+  Rest := PlayerAddedNames[ID];
+  None := '';
+  while Rest <> '' do
+  begin
+    P := Length(Rest);
+    while (P > 0) and (Rest[P] <> #10) do P := P - 1;
+    Name := Copy(Rest, P + 1, Length(Rest) - P);
+    if P > 0 then Rest := Copy(Rest, 1, P - 1) else Rest := '';
+    if Name <> '' then
+      DLL_Rollback_Profile_Changes(Account, PChar(Name), PChar(None), PChar(None), LOGIN_FLAG_NEW_NAME);
+  end;
+end;
+
 procedure ProcessLogin(ID: Byte);
 var
   SteamStr, OldName: string;
@@ -473,6 +493,8 @@ begin
                                       PChar(Players[ID].HWID), PChar(Players[ID].IP), True);
     PlayerProfile[ID] := NewProfileIdx;
     PlayerLoginFlags[ID] := DLL_Get_Login_Result(4);
+    PlayerAddedNames[ID] := '';
+    if (PlayerLoginFlags[ID] and LOGIN_FLAG_NEW_NAME) <> 0 then PlayerAddedNames[ID] := Players[ID].Name;
     if (PlayerLoginFlags[ID] and LOGIN_FLAG_NEW_PROFILE) <> 0 then
       LogNote('New player: ' + Players[ID].Name + ' (account #' + IntToStr(NewProfileIdx) + ')')
     else if (PlayerLoginFlags[ID] and LOGIN_FLAG_NEW_NAME) <> 0 then
@@ -491,19 +513,24 @@ begin
     begin
       LogNote('Correction: moving ' + Players[ID].Name + ' from account #' +
               IntToStr(OldProfileIdx) + ' to #' + IntToStr(NewProfileIdx));
-      { what the last login wrote into the old account goes out again, under the name it was
-        written with: after a nick change the name of now was never in there }
+      { what the logins of this session wrote into the old account goes out again: each name they
+        added by itself, the newest first (AF-16: a name the account had before is never taken out,
+        also when the player took it again after a new one), then the last name is counted back
+        and the computer and the address go by the flags }
       OldName := PlayerLastName[ID];
       if OldName = '' then OldName := Players[ID].Name;
+      if Pos(#10 + OldName + #10, #10 + PlayerAddedNames[ID] + #10) > 0 then OldName := '';
+      RollbackAddedNames(ID, OldProfileIdx);
       DLL_Rollback_Profile_Changes(OldProfileIdx, PChar(OldName),
-                                   PChar(Players[ID].HWID), PChar(Players[ID].IP), PlayerLoginFlags[ID]);
-      { a new account has counted the login already, an old one counts it now. That second
-        login finds everything in place and adds nothing, so what a later correction takes
-        back is what the first one wrote }
+                                   PChar(Players[ID].HWID), PChar(Players[ID].IP),
+                                   PlayerLoginFlags[ID] and (not LOGIN_FLAG_NEW_NAME));
+      { a new account has counted the login already; in an old one the login counted the values
+        it added or switched to, and the library counts the rest now - each once (AF-17) }
       if (TempFlags and LOGIN_FLAG_NEW_PROFILE) = 0 then
-        NewProfileIdx := DLL_Login_Player(PChar(Players[ID].Name), PChar(SteamStr),
-                                          PChar(Players[ID].HWID), PChar(Players[ID].IP), True);
+        DLL_Count_Login_Rest(NewProfileIdx);
       PlayerLoginFlags[ID] := TempFlags;
+      PlayerAddedNames[ID] := '';
+      if (TempFlags and LOGIN_FLAG_NEW_NAME) <> 0 then PlayerAddedNames[ID] := Players[ID].Name;
       PlayerProfile[ID] := NewProfileIdx;
       PlayerLastTimeUpdate[ID] := Now;
       PlayerTeam[ID] := Players[ID].Team;
@@ -516,6 +543,8 @@ begin
       PlayerLoginFlags[ID] := PlayerLoginFlags[ID] or TempFlags;
       if (TempFlags and LOGIN_FLAG_NEW_NAME) <> 0 then
       begin
+        if PlayerAddedNames[ID] = '' then PlayerAddedNames[ID] := Players[ID].Name
+        else PlayerAddedNames[ID] := PlayerAddedNames[ID] + #10 + Players[ID].Name;
         LogNote(Players[ID].Name + ' under a new name (account #' + IntToStr(NewProfileIdx) + ')');
         PendingSave := True;
       end;
@@ -572,6 +601,7 @@ begin
           begin
             LastSaveTime := Now;
             PendingSave := False;
+            SaveWatch := True;
             LogNote('Writing the whole database now.');
           end
           else
@@ -637,6 +667,7 @@ begin
           begin
             LastSaveTime := Now;
             PendingSave := False;
+            SaveWatch := True;
             SaySlot(Slot, 'Writing the whole database now; you hear when it is done.', COLOR_INFO);
           end
           else
@@ -777,6 +808,7 @@ begin
   PlayerPendingGeo[ID] := False;
   PlayerGeoTimer[ID] := 0;
   PlayerLastName[ID] := '';
+  PlayerAddedNames[ID] := '';
   PlayerTaskPending[ID] := False;
   PlayerTaskTimer[ID] := 0;
   PlayerSteam[ID] := '';
@@ -909,6 +941,7 @@ begin
       begin
         DLL_Start_Save_Binary(PChar(DB_FILE));
         LastSaveTime := Now;
+        SaveWatch := True;
       end;
       { the players who are here already log in from the next tick on, a few a tick }
       LoginNext := 1;
@@ -1048,6 +1081,14 @@ begin
 
   { nothing below runs while the file is being written; how the write ended comes as a notice }
   if DLL_Is_Save_In_Progress() then Exit;
+  { AF-33: a write this script started is over; a failed one leaves its changes to be written
+    again SAVE_INTERVAL after its start, without waiting for the next change. The checks of the
+    write below (a database that could not be read) still hold }
+  if SaveWatch then
+  begin
+    SaveWatch := False;
+    if DLL_Is_Save_Error() then PendingSave := True;
+  end;
 
   { once a minute the time of every player is written down, a few players a tick }
   if Ticks mod (TimeUpdateSeconds * 60) = 0 then MinuteNext := 1;
@@ -1102,6 +1143,7 @@ begin
       DLL_Start_Save_Binary(PChar(DB_FILE));
       LastSaveTime := Now;
       PendingSave := False;
+      SaveWatch := True;
     end;
   end
   else SaveWaitsForTime := False;
@@ -1213,6 +1255,7 @@ begin
     PlayerPendingGeo[i] := False;
     PlayerGeoTimer[i] := 0;
     PlayerLastName[i] := '';
+    PlayerAddedNames[i] := '';
     PlayerTaskPending[i] := False;
     PlayerTaskTimer[i] := 0;
     PlayerSteam[i] := '';
@@ -1235,6 +1278,7 @@ begin
   DatabaseLoaded := False;
   DatabaseError := False;
   PendingSave := False;
+  SaveWatch := False;
   SaveWaitsForTime := False;
   LastSaveTime := Now;
   LastMaintTick := 0;

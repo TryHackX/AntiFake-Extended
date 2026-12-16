@@ -31,6 +31,8 @@ type
   TLogin = function(Name, SteamID, HWID, IP: PChar; IncLoginCount: Boolean): LongInt; cdecl;
   TNameOf = function(Index: LongInt): PChar; cdecl;
   TRollback = procedure(ProfileIdx: LongInt; Name, HWID, IP: PChar; Flags: LongInt); cdecl;
+  TCountRest = function(ProfileIdx: LongInt): LongInt; cdecl;
+  TAddSample = procedure(Index: LongInt; Name, Steam, Hwid, IP, VisitName: PChar; Played, Spectator: LongInt); cdecl;
   TStartTask = procedure(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults: LongInt;
     SearchPhrase: PChar; SearchAll, ComparePartial, FilterFirst, FilterLast, FilterAll: Boolean); cdecl;
   TTaskFlag = function(PlayerID: LongInt): Boolean; cdecl;
@@ -105,11 +107,13 @@ var
   LoginPlayer: TLogin;
   ProfileName: TNameOf;
   Rollback: TRollback;
+  CountRest: TCountRest;
+  AddSample: TAddSample;
   StartTask: TStartTask;
   TaskDone: TTaskFlag;
   SelectResult, ClearTask: TSelect;
   ResultCount: TCount;
-  ItemName: TItemText;
+  ItemName, ItemStr: TItemText;
   Rows, Empty: LongInt;
   ByHwid, BySteam: TNameLookup;
   LoadIni: TLoadIni;
@@ -167,7 +171,7 @@ var
   LogMark, LogText: AnsiString;
   LogWait: Integer;
   LoginResult: TVisitCount;
-  ProfileHwid, PlayedOf: TNameOf;
+  ProfileHwid, PlayedOf, FirstDate: TNameOf;
   AddTime: TAddTime;
   MultiNoticeFn: TMultiNotice;
   NetA, NetB, ShX, ShY, MnA, MnB: LongInt;
@@ -416,6 +420,7 @@ begin
   LoginPlayer := TLogin(GetProcedureAddress(Lib, 'Login_Player'));
   ProfileName := TNameOf(GetProcedureAddress(Lib, 'Get_Profile_Active_Name'));
   Rollback := TRollback(GetProcedureAddress(Lib, 'Rollback_Profile_Changes'));
+  CountRest := TCountRest(GetProcedureAddress(Lib, 'Count_Login_Rest'));
   Check('storage exports found', Assigned(StartSave) and Assigned(StartLoad) and Assigned(SaveDone) and
     Assigned(LoadDone) and Assigned(ProfileCount) and Assigned(LoginPlayer) and Assigned(Rollback));
 
@@ -469,6 +474,11 @@ begin
 
   StartLoad(PChar(DbPath)); WaitLoad;
   Check('the database reads back', (not LoadFailed()) and (ProfileCount() = n + 2));
+
+  { AF-28: one byte short - the last section is cut, which used to pass unnoticed: refused }
+  Truncate(DbPath, SizeBefore - 1);
+  StartLoad(PChar(DbPath)); WaitLoad;
+  Check('a file one byte short is refused (its last section is cut short)', LoadFailed());
 
   { half a file: the load has to refuse it and leave the profiles alone }
   Truncate(DbPath, SizeBefore div 2);
@@ -676,6 +686,22 @@ begin
   while (n < 500) and not TaskDone(1) do begin Sleep(20); Inc(n); end;
   SelectResult(1);
   Check('both visits are listed', ResultCount() = 2);
+  { AF-20: a visit begins when its first seconds were played (30 and 60 of them here), not
+    when they were written down }
+  FirstDate := TNameOf(GetProcedureAddress(Lib, 'Get_Result_Item_FirstUsedDate'));
+  { the library writes its numbers with a dot, whatever the language of the system }
+  Check('a visit begins the seconds it was given before they were written down',
+    Assigned(FirstDate) and
+    (StrToFloatDef(StringReplace(StrPas(FirstDate(0)), '.', DefaultFormatSettings.DecimalSeparator, []), Now) < Now - 29 / 86400) and
+    (StrToFloatDef(StringReplace(StrPas(FirstDate(1)), '.', DefaultFormatSettings.DecimalSeparator, []), Now) < Now - 29 / 86400));
+  { AF-32: sort:time shows the longer visit first (180 s from 8.8.8.8, then 30 s) }
+  ItemStr := TItemText(GetProcedureAddress(Lib, 'Get_Result_Item_String'));
+  StartTask(1, 12 {TASK_VISITS}, 0, 5 {SORT_TIME_DOWN}, Keeper, 0, '', False, False, False, False, False);
+  n := 0;
+  while (n < 500) and not TaskDone(1) do begin Sleep(20); Inc(n); end;
+  SelectResult(1);
+  Check('sort:time lists the longer visit first',
+    Assigned(ItemStr) and (ResultCount() = 2) and (StrPas(ItemStr(0)) = '8.8.8.8'));
   StartTask(1, 13 {TASK_UNIQUE_VISITS}, 0, 0, Keeper, 0, '', False, False, False, False, False);
   n := 0;
   while (n < 500) and not TaskDone(1) do begin Sleep(20); Inc(n); end;
@@ -703,6 +729,18 @@ begin
   for n := 0 to ResultCount() - 1 do
     if StrPas(ItemName(n)) = Polish then Ok := Similar(n) = 100;
   Check('a name with Polish letters matches the same name without them', Ok);
+
+  { AF-31: 50 near matches before the exact one do not keep it out of the 50 best }
+  for n := 1 to 50 do
+    LoginPlayer(PChar('Prototypx'), '', PChar('HW-PROTO-' + IntToStr(n)), PChar('7.1.1.' + IntToStr(n)), True);
+  LoginPlayer(PChar('Prototype'), '', 'HW-PROTO-0', '7.1.2.1', True);
+  StartTask(1, 9 {TASK_ADVANCED_SEARCH}, 0 {levenshtein}, 80, -1, 50, PChar('Prototype'),
+    False, False, False, False, False);
+  n := 0;
+  while (n < 500) and not TaskDone(1) do begin Sleep(20); Inc(n); end;
+  SelectResult(1);
+  Check('the exact name is first among the 50 best, also behind 50 near ones',
+    (ResultCount() = 50) and (StrPas(ItemName(0)) = 'Prototype') and (Similar(0) = 100));
 
   { "the first one it used" is the oldest entry, not every entry ever written }
   LoginPlayer(PChar('Older'), '', 'HW-OLD', '6.6.6.1', True);
@@ -791,6 +829,10 @@ begin
   Check('an account that is not there cannot be judged',
     not SetVerdict(One, 999999, 1, PChar('Dominik')));
   Check('and a pair cannot be judged against itself', not SetVerdict(One, One, 1, PChar('x')));
+  { AF-27: no new decision about an emptied account (its number goes to the next new player) }
+  i := LoginPlayer('Emptied Now', '', 'HW-EMPTY-27', '27.2.7.27', True);
+  Rollback(i, 'Emptied Now', 'HW-EMPTY-27', '27.2.7.27', 1 or 4 or 8);
+  Check('a new decision about an emptied account is refused', not SetVerdict(One, i, 1, PChar('Dominik')));
 
   StartTask(1, 15 {TASK_MULTI}, 0, 0, -1, 0, '', False, False, False, False, False);
   n := 0;
@@ -1217,7 +1259,7 @@ begin
       end;
     Check('every line of the help of a player fits 100 letters', Ok);
     Check('the help ends with the version and its author',
-      (Lines.Count > 0) and (Pos('AntiFake Extended 2.2.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
+      (Lines.Count > 0) and (Pos('AntiFake Extended 2.2.1 by TryHackX', Lines[Lines.Count - 1]) > 0));
   finally Lines.Free; end;
   Check('a player is shown the pages once, with !',
     (Occurs('!af_next', Said) = 1) and (Pos('/af_next', Said) = 0));
@@ -1280,10 +1322,28 @@ begin
   Check('the computer taken back is gone, and the account shows the one it has',
     (StrPas(ProfileHwid(i)) = 'HW-ROLL-1') and (ByHwid(PChar('HW-ROLL-2')) < 0));
 
+  { AF-17: after a correction the account moved to counts each value of the login once - a login
+    without counting leaves the four active values to Count_Login_Rest, and only once }
+  i := LoginPlayer('Cora', 'S-CORA-1', 'HW-CORA-1', '46.6.6.6', True);
+  n := LoginPlayer('Cora', 'S-CORA-1', 'HW-CORA-1', '46.6.6.6', False);
+  Check('Count_Login_Rest counts the four values the login left uncounted, once',
+    Assigned(CountRest) and (n = i) and (CountRest(i) = 4) and (CountRest(i) = 0));
+  n := LoginPlayer('Cora Two', 'S-CORA-1', 'HW-CORA-1', '46.6.6.6', False);
+  Check('a new name counted by the login itself is not counted again', (n = i) and (CountRest(i) = 3));
+
   { the play time of a minute goes in }
   Played := StrToInt64Def(StrPas(PlayedOf(i)), -1);
   AddTime(i, 60, 5);
   Check('the play time of a minute is added', StrToInt64Def(StrPas(PlayedOf(i)), -1) = Played + 60);
+
+  { AF-11: one sample adds the seconds to the account and writes the visit }
+  AddSample := TAddSample(GetProcedureAddress(Lib, 'Add_Time_Sample'));
+  Played := StrToInt64Def(StrPas(PlayedOf(i)), -1);
+  n := VisitCount(i);
+  if Assigned(AddSample) then
+    AddSample(i, PChar('Cora Two'), PChar('S-CORA-1'), PChar('HW-CORA-1'), PChar('46.6.6.7'), PChar('Cora Two'), 60, 0);
+  Check('one sample adds the seconds to the account and a visit from a new address',
+    Assigned(AddSample) and (StrToInt64Def(StrPas(PlayedOf(i)), -1) = Played + 60) and (VisitCount(i) = n + 1));
 
   { the notice about a join is made on a worker and comes through Notice_Line, for slot 0 }
   while StrPas(NoticeLine()) <> '' do ;
@@ -1311,6 +1371,16 @@ begin
   Check('two accounts on one address are tied', Pos('|' + IntToStr(ShY) + ':2:', StrPas(MultiLinks(ShX, 50))) > 0);
   LoginPlayer('Share Z', '', 'HW-SH-Z', '61.62.63.64', True);
   Check('three are more than 2: the address says nothing any more', StrPas(MultiLinks(ShX, 50)) = '');
+  { AF-19: the limit counts accounts, not addresses - more addresses of one network on one of
+    two accounts still tie them }
+  ShX := LoginPlayer('Share Net X', '', 'HW-SN-X', '62.63.64.1', True);
+  ShY := LoginPlayer('Share Net Y', '', 'HW-SN-Y', '62.63.64.2', True);
+  LoginPlayer('Share Net X', '', 'HW-SN-X', '62.63.64.3', True);
+  LoginPlayer('Share Net X', '', 'HW-SN-X', '62.63.64.4', True);
+  Check('two accounts of one network stay tied with three addresses on one of them',
+    Pos('|' + IntToStr(ShY) + ':8:', StrPas(MultiLinks(ShX, 50))) > 0);
+  LoginPlayer('Share Net Z', '', 'HW-SN-Z', '62.63.64.5', True);
+  Check('a third account of the network is more than 2', StrPas(MultiLinks(ShX, 50)) = '');
   LoadIni(PChar('does-not-exist.ini'));
 
   { an address the cleanup took is not a shared network any more }

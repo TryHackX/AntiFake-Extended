@@ -43,11 +43,6 @@ begin
   Result := Settings.ColError;
 end;
 
-function CLR_GOOD: Integer;
-begin
-  Result := Settings.ColGood;
-end;
-
 type
   TOutBuffer = record
     Lines: TStringList;     { one line per entry, the colour in Objects }

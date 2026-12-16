@@ -280,6 +280,24 @@ begin
   finally UnlockProfiles; end;
 end;
 
+{ Engine = mysql: the number of an account in the shared database, as afforget takes it (its row
+  minus 1) - " (database #N)" when this server knows the account under another number (an account
+  new since the start), " (not in the database yet)" before an exchange sent it; nothing in another
+  engine or when the numbers are the same }
+function DatabaseNumberText(Index: Integer): string;
+var
+  G: Integer;
+begin
+  Result := '';
+  if not SharedEngine then Exit;
+  if not GrabProfiles(DrawWait(2000)) then Exit;
+  try
+    G := SharedGlobalOf(Index);
+  finally UnlockProfiles; end;
+  if G <= 0 then Result := ' (not in the database yet)'
+  else if G - 1 <> Index then Result := ' (database #' + IntToStr(G - 1) + ')';
+end;
+
 { "Cabal (PL), account from 2015-06-11, no bans" - or nothing when Steam was never asked }
 function SteamLineOf(Index: Integer): string;
 var
@@ -309,7 +327,10 @@ begin
       if Bans <> '' then Bans := Bans + ', ';
       Bans := Bans + 'community';
     end;
-    if Bans = '' then Result := Result + ', no bans'
+    { AF-22: "no bans" only when Steam said so }
+    if (Bans = '') and ((Profiles[Index].Steam.Filler and STEAM_BANS_UNSURE) <> 0) then
+      Result := Result + ', bans not known yet'
+    else if Bans = '' then Result := Result + ', no bans'
     else Result := Result + ', BANS: ' + Bans;
   finally UnlockProfiles; end;
 end;

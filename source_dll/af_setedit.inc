@@ -817,7 +817,9 @@ begin
         raise EInOutError.Create('cannot set the rights of ' + Tmp);
       {$ENDIF}
       if Data <> '' then F.WriteBuffer(Data[1], Length(Data));
-      SyncFileHandle(F.Handle);
+      { AF-29: not on the disk - the old file stays }
+      if not SyncFileHandle(F.Handle) then
+        raise EInOutError.Create('cannot put ' + Tmp + ' on the disk');
     finally
       F.Free;
     end;
@@ -929,6 +931,8 @@ var
 begin
   for k := 0 to High(AF_SETTINGS_ALLOWED) do
     if AfSetGet(Settings, k) <> AfSetGet(Fresh, k) then AfSetPut(Settings, k, AfSetGet(Fresh, k));
+  { AF-01: the limits of the file as it is now - a fixed one ends the hold of the cutting }
+  Settings.RetBad := Fresh.RetBad;
   InterLockedIncrement(SettingsGen);
 end;
 
