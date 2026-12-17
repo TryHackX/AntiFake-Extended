@@ -1259,12 +1259,41 @@ begin
       end;
     Check('every line of the help of a player fits 100 letters', Ok);
     Check('the help ends with the version and its author',
-      (Lines.Count > 0) and (Pos('AntiFake Extended 2.2.1 by TryHackX', Lines[Lines.Count - 1]) > 0));
+      (Lines.Count > 0) and (Pos('AntiFake Extended 2.3.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
   finally Lines.Free; end;
   Check('a player is shown the pages once, with !',
     (Occurs('!af_next', Said) = 1) and (Pos('/af_next', Said) = 0));
   Check('a player is not shown the forms of naming somebody else they cannot use',
     Pos('instead of p:', Said) = 0);
+  { 2.3.0: one command explained (a player: the own forms only, nothing of the admins), the own days and time, the limits,
+    the coverage of the visits, the Steam data, a pair }
+  Said := Ask(21, 'af_help', 'visits', False);
+  Check('2.3.0: !af_help visits explains it with its range', (Pos('!visits', Said) > 0) and (Pos('| range ', Said) > 0));
+  Said := Ask(22, 'af_help', 'storage', False);
+  Check('2.3.0: !af_help of an admin command tells nothing of it', Pos('No help for storage here', Said) > 0);
+  Said := Ask(23, 'af_help', 'nosuchcmd', False);
+  Check('2.3.0: !af_help of no command', Pos('No AntiFake command nosuchcmd', Said) > 0);
+  Said := Ask(24, 'af_days', '30d', False);
+  Check('2.3.0: !af_days answers about the own account', (Pos('30 days | began a visit on', Said) > 0) or
+    (Pos('no account here yet', Said) > 0));
+  Said := Ask(25, 'af_balance', '', False);
+  Check('2.3.0: !af_balance', (Pos('| playing ', Said) > 0) or (Pos('No time recorded yet', Said) > 0) or
+    (Pos('no account here yet', Said) > 0));
+  Said := Ask(1, 'storage', 'retention', True);
+  Check('2.3.0: /storage retention names every limit and the state', (Pos('VisitKeepDays', Said) > 0) and
+    (Pos('GeoKeepDays', Said) > 0) and (Pos('State', Said) > 0));
+  Said := Ask(1, 'storage', 'preview visits', True);
+  Check('2.3.0: /storage preview visits changes nothing', Pos('| nothing changed', Said) > 0);
+  Said := Ask(1, 'visitstats', 'coverage 30d', True);
+  Check('2.3.0: /visitstats coverage', Pos('30 days |', Said) > 0);
+  Said := Ask(26, 'visitstats', 'coverage', False);
+  Check('2.3.0: /visitstats coverage is for admins', Pos('admins', Said) > 0);
+  Said := Ask(1, 'steamstatus', 'freshness', True);
+  Check('2.3.0: /steamstatus freshness', Pos('Steam data: kept', Said) > 0);
+  Said := Ask(1, 'af_pair', '#0', True);
+  Check('2.3.0: /af_pair needs two accounts', Pos('Usage: /af_pair', Said) > 0);
+  Said := Ask(27, 'af_pair', '#0 #1', False);
+  Check('2.3.0: /af_pair is for admins', Pos('for admins', Said) > 0);
   Said := Ask(21, 'antifake', '', True);
   Lines := TStringList.Create;
   try

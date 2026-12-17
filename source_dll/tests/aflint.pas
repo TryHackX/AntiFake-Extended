@@ -830,7 +830,7 @@ end;
 
 procedure AddKnown;
 const
-  Words: array[0..62] of string = ('af_search', 'afsearch', 'searchall', 'smartsearch', 'advancedsearch',
+  Words: array[0..68] of string = ('af_search', 'afsearch', 'searchall', 'smartsearch', 'advancedsearch',
     'privacy', 'privacyall', 'checkp', 'checkd', 'statusa', 'af_status', 'afstatus', 'mystatus', 'mynames',
     'listprofiles', 'listprofilesonline', 'listonline', 'online', 'showid', 'showprofileid', 'visits',
     'uniquevisits', 'uvisits', 'locations', 'visitstats', 'visitmetrics', 'visitsof', 'whofrom', 'locate',
@@ -838,7 +838,7 @@ const
     'multiset', 'setmulti', 'storage', 'afstorage', 'antifake', 'af_help', 'afhelp', 'af_next', 'afnext',
     'af_prev', 'afprev', 'af_page', 'afpage', 'lastvisits', 'lastvisitors',
     'visitsp', 'visitsid', 'visitsi', 'uniquevisitsp', 'uniquevisitsid', 'uniquevisitsi', 'locationsp',
-    'locationsid', 'locationsi', 'statusap', 'statusaid');
+    'locationsid', 'locationsi', 'statusap', 'statusaid', 'af_days', 'afdays', 'af_balance', 'afbalance', 'af_pair', 'afpair');
   More: array[0..17] of string = ('statusai', 'steamp', 'steamid', 'steami', 'multip', 'multiid', 'multii',
     'locatep', 'locateid', 'locatei', 'privacyp', 'privacyid', 'privacyi', 'privacyallp', 'privacyallid',
     'privacyalli', 'checkpp', 'showlocatep');

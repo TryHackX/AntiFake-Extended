@@ -36,7 +36,8 @@ const
          ' showid showprofileid visits uniquevisits uvisits locations visitstats visitmetrics' +
          ' visitsof whofrom locate locateall showlocate geosearch steam mysteam steamstatus' +
          ' multi multiaccounts multiset setmulti storage afstorage antifake af_help afhelp' +
-         ' af_next afnext af_prev afprev af_page afpage lastvisits lastvisitors ';
+         ' af_next afnext af_prev afprev af_page afpage lastvisits lastvisitors' +
+         ' af_days afdays af_balance afbalance af_pair afpair ';
 begin
   Result := Pos(' ' + Cmd + ' ', List) > 0;
 end;
@@ -49,6 +50,9 @@ begin
   else if (Cmd = 'af_next') or (Cmd = 'afnext') then Result := 'next'
   else if (Cmd = 'af_prev') or (Cmd = 'afprev') then Result := 'prev'
   else if (Cmd = 'af_page') or (Cmd = 'afpage') then Result := 'page'
+  else if Cmd = 'afdays' then Result := 'af_days'
+  else if Cmd = 'afbalance' then Result := 'af_balance'
+  else if Cmd = 'afpair' then Result := 'af_pair'
   else Result := Cmd;
 end;
 
@@ -383,6 +387,9 @@ begin
   { the players get it without addresses and places (the simple list of RenderPage) }
   else if Cmd = 'lastvisitors' then Result := Settings.CmdLastVisitors
   else if (Cmd = 'visitstats') or (Cmd = 'visitmetrics') then Result := Settings.CmdVisitStats
+  { 2.3.0: about the player's own account only (af_pair is for admins: 0) }
+  else if Cmd = 'af_days' then Result := Settings.CmdVisits
+  else if Cmd = 'af_balance' then Result := Settings.CmdStatus
   else if (Cmd = 'visitsof') or (Cmd = 'whofrom') then Result := Settings.CmdVisitsOf
   else if (Cmd = 'mystatus') or (Cmd = 'statusa') or (Cmd = 'status') then Result := Settings.CmdStatus
   else if (Cmd = 'mynames') or (Cmd = 'privacy') or (Cmd = 'privacyall') then Result := Settings.CmdNames

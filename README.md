@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.2.1
+# AntiFake Extended System Advanced 2.3.0
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -25,10 +25,11 @@ and does not get in its way.
 12. [Every setting](#every-setting)
 13. [Building from source](#building-from-source)
 14. [Troubleshooting](#troubleshooting)
-15. [Changes in 2.2.1](#changes-in-221)
-16. [Changes in 2.2.0](#changes-in-220)
-17. [Changes in 2.1.1](#changes-in-211)
-18. [Changes in 2.1](#changes-in-21)
+15. [Changes in 2.3.0](#changes-in-230)
+16. [Changes in 2.2.1](#changes-in-221)
+17. [Changes in 2.2.0](#changes-in-220)
+18. [Changes in 2.1.1](#changes-in-211)
+19. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -98,7 +99,7 @@ password that contains ` ;` itself goes in double quotes (`MysqlPassword` and `S
 lose them; any other value keeps quotes as they are). `SteamApiKey` belongs only in the
 server's own `settings.ini`; never publish it, or the file with it still in there.
 
-At start, the console gets a line like `version 2.2.1, settings read (N out of range, N
+At start, the console gets a line like `version 2.3.0, settings read (N out of range, N
 unknown)`: how many settings.ini lines were outside their range and kept their default, and
 how many were not recognised. A retention key (`AddressDays`, `MaxAddresses`, `NameDays`,
 `HwidDays`, `VisitKeepDays`, `VisitKeepCount`, `GeoKeepDays`) written with an empty or wrong
@@ -109,7 +110,8 @@ fixed and the settings are read again. A key that is not there at all keeps its 
 
 ## Commands
 
-`/antifake` prints all of them, and shows a player only what that server lets them use. The
+`/antifake` prints all of them, and shows a player only what that server lets them use;
+`/af_help <command>` (`!af_help` for a player) explains one, within the same reach. The
 commands ZitroStats has as well carry the prefix `af_`: `af_search`, `af_status`, `af_help` and
 the pages of a list, `af_next`, `af_prev` and `af_page n`; the same names without the underscore
 work too (`/afsearch`, `!afnext`).
@@ -157,6 +159,14 @@ For example `/visitsid 3`, `/visitsp 2` after an `/af_search`, `/visitsi 1`, `/u
 the same (`/visitsi 1 30d masked`). An empty slot, a row the list does not have, a position
 nobody holds or a server without ZitroStats is said so.
 
+### Your own account (2.3.0)
+
+| Command | What it does |
+| :-- | :-- |
+| `!af_days [7d\|30d]` | on how many days of the period you began a visit, and how many visits are kept; no dates. `PlayerVisits` decides it |
+| `!af_balance` | your time recorded: the share playing and the share spectating. `PlayerStatus` decides it |
+| `!af_help <command>` | one command explained: its form, what it answers and its ranges; a command of the admins or out of your reach is not told |
+
 ### Who is who
 
 | Command | What it does |
@@ -195,6 +205,7 @@ full list of words.
 | `/locations [name] [7d\|30d\|all]` | one row per country |
 | `/visitsp`, `/visitsid`, `/visitsi` and the same for `uniquevisits` and `locations` | the same about the account in a row of your last list, in a slot, or at a position of the ZitroStats ranking (see above) |
 | `/visitstats [range]` | the countries of the whole server, with shares |
+| `/visitstats coverage [7d\|30d]` | what the visits kept miss: no country, no server mark (they may overlap) |
 | `/visitsof <country> [range]` | who comes from there |
 | `/lastvisits [range]` | the newest visits of everybody: when, how long, the account, the name used, the address and the place; at most `LastVisitsRows` (500) |
 | `/lastvisitors [range]` | who came to the server, one row per account, the last visit first: how often, how long in all, the address of the last visit and its place |
@@ -219,7 +230,9 @@ player too - whether a visit came through a VPN is a kind of place, the same as 
 | `/multi topaddresses` | the same for addresses |
 | `/multi stats` | how many pairs an admin has judged |
 | `/multiset <id> <id> same\|family\|ignore\|clear` | write down what a pair is |
+| `/af_pair <#a> <#b>` | why two accounts of this server look tied: the points of each signal and of the names, the thresholds of a report and the verdict; a hint, no decision |
 | `/steamstatus` | how the asking of Steam is going |
+| `/steamstatus freshness` | how old the Steam data is: fresh, to be asked again, of another Steam account, missing (sums only) |
 
 ### The database
 
@@ -230,6 +243,8 @@ player too - whether a visit came through a VPN is a kind of place, the same as 
 | `/storage backups` | the copies that are kept |
 | `/storage restore <name>` | put one back (the old file is kept, never deleted); it is read at the next start |
 | `/storage mirror` | `Engine = mirror`: write the copy into MySQL now; you hear when it is done |
+| `/storage retention` | every limit of keeping: the value of this server and the one in effect, and whether the cutting works |
+| `/storage preview visits` | what the limits of the visits in effect would take now (by age, then by count); nothing is changed |
 
 ---
 
@@ -438,7 +453,7 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
 - **While it loads.** Every command except `/antifake` (or `!antifake`) answers "The database
   is still being read; try again in a moment." until the database has been read.
 - **A `/recompile` while people are playing** tells the admins in the game, the console and the
-  log once the database has been read again: `AntiFake Extended 2.2.1: script compiled, database
+  log once the database has been read again: `AntiFake Extended 2.3.0: script compiled, database
   N accounts loaded in X ms` (or `..., but the database could not be read`).
 - **A journal.** Every `JournalSeconds` (10) whatever changed - logins, play time, visits, what
   Steam said - is appended to `nickreg/antifake.jrn`, so a server that is killed loses seconds instead
@@ -993,6 +1008,18 @@ still be wider - a long place, provider or host name - is cut at 98 characters a
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
 
 ---
+
+## Changes in 2.3.0
+
+Upgrading from 2.2.1: replace `antifake.pas` and the library together. `settings.ini` keeps its
+keys, and the database file, the journal, the record of an account and the shared database keep
+their layout: servers of 2.2.1 and of 2.3.0 work on one database.
+
+- `!af_help <command>` explains one command within the reach of the one who asks.
+- New for a player: `!af_days [7d|30d]` and `!af_balance`, about the own account only.
+- New for an admin: `/af_pair <#a> <#b>`, `/visitstats coverage [7d|30d]`, `/storage retention`,
+  `/storage preview visits` and `/steamstatus freshness`. They count from what the server holds in
+  memory and change nothing.
 
 ## Changes in 2.2.1
 

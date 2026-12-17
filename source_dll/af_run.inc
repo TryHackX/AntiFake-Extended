@@ -428,7 +428,11 @@ begin
 
   if (C = 'antifake') or (C = 'help') then
   begin
-    ViewHelp(Slot, IsAdmin);
+    { 2.3.0 (CMD-AF-05): !af_help <command> explains one }
+    if Trim(P) <> '' then
+      ViewCommandHelp(Slot, IsAdmin, P)
+    else
+      ViewHelp(Slot, IsAdmin);
     Exit;
   end;
 
@@ -669,6 +673,18 @@ begin
   end;
   if (C = 'visitstats') or (C = 'visitmetrics') then
   begin
+    { 2.3.0 (CMD-AF-07) }
+    if LowerCase(Copy(Trim(P), 1, 8)) = 'coverage' then
+    begin
+      if not IsAdmin then
+      begin
+        Say(Slot, CLR_WARN, 'Only admins can see this.');
+        Result := CMD_REFUSED;
+        Exit;
+      end;
+      ViewVisitCoverage(Slot, Copy(Trim(P), 9, MaxInt));
+      Exit;
+    end;
     Result := RunVisits(Slot, P, IsAdmin, False, True, False, False);
     Exit;
   end;
@@ -782,7 +798,34 @@ begin
       Result := CMD_REFUSED;
       Exit;
     end;
-    Say(Slot, CLR_INFO, 'Steam: ' + SteamStatusText);
+    { 2.3.0 (CMD-AF-12) }
+    if LowerCase(Trim(P)) = 'freshness' then
+      ViewSteamFreshness(Slot)
+    else
+      Say(Slot, CLR_INFO, 'Steam: ' + SteamStatusText);
+    Exit;
+  end;
+
+  { ---- 2.3.0: the own days and time (CMD-AF-01, CMD-AF-02), the ties of a pair (CMD-AF-10) ---- }
+  if C = 'af_days' then
+  begin
+    ViewAfDays(Slot, P);
+    Exit;
+  end;
+  if C = 'af_balance' then
+  begin
+    ViewAfBalance(Slot);
+    Exit;
+  end;
+  if C = 'af_pair' then
+  begin
+    if not IsAdmin then
+    begin
+      Say(Slot, CLR_WARN, 'Only admins can do this.');
+      Result := CMD_REFUSED;
+      Exit;
+    end;
+    ViewPair(Slot, P);
     Exit;
   end;
 
@@ -962,7 +1005,7 @@ begin
       end;
       if (C <> 'antifake') and (C <> 'help') and (C <> 'next') and (C <> 'prev') and
          (C <> 'page') and (C <> 'visitstats') and (C <> 'visitmetrics') and (C <> 'mynames') and
-         (C <> 'visits') and (C <> 'uniquevisits') and (C <> 'uvisits') and (C <> 'locations') then
+         (C <> 'visits') and (C <> 'uniquevisits') and (C <> 'uvisits') and (C <> 'locations') and (C <> 'af_days') then
         P := '';
     end;
     { !lastvisitors lists the server by the reach of PlayerLastVisitors; a player named in it

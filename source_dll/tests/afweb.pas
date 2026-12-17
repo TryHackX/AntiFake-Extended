@@ -655,7 +655,7 @@ begin
   Check('the tables of a website are made', WaitSql('SELECT COUNT(*) FROM information_schema.tables WHERE ' +
     'table_schema = DATABASE() AND table_name IN (''af_web_servers'', ''af_web_requests'', ''af_web_shared'')', '3', 10));
   Check('the layout of the accounts is in af_db_meta (format 6)', Scalar('SELECT value FROM af_db_meta WHERE name = ''format''') = '6');
-  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.2.1'' ' +
+  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.3.0'' ' +
     'AND name = ''afweb server 11'' AND port = 23011 AND data_format = 6 AND codepage = 1250 AND settings IS NOT NULL AND ' +
     'status IS NOT NULL AND started_at IS NOT NULL AND seen_at IS NOT NULL', '1', 15));
   Check('with its limits', Scalar('SELECT retention FROM af_web_servers WHERE server_id = 11') =
@@ -685,7 +685,7 @@ begin
   Check('and its status as JSON', Ok);
   Check('WebState = 0 (server 12): only the limits, no name, no settings, no status', WaitSql('SELECT COUNT(*) FROM ' +
     'af_web_servers WHERE server_id = 12 AND name IS NULL AND port = 0 AND settings IS NULL AND status IS NULL AND ' +
-    'retention LIKE ''AddressDays=180;%'' AND version = ''2.2.1''', '1', 15));
+    'retention LIKE ''AddressDays=180;%'' AND version = ''2.3.0''', '1', 15));
 
   { a change of settings.ini of one server }
   Notices(A);

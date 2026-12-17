@@ -247,7 +247,7 @@ begin
     B := OInt(PChar(OLD_INT_NAMES[k]));
     if A <> B then
     begin
-      Result := Format('%s: 2.2.1 %d, 2.1.1 %d', [OLD_INT_NAMES[k], A, B]);
+      Result := Format('%s: 2.3.0 %d, 2.1.1 %d', [OLD_INT_NAMES[k], A, B]);
       Exit;
     end;
   end;
@@ -418,7 +418,7 @@ begin
       end;
     end;
     if First <> '' then Note(First);
-    Check(Format('%d files are read by 2.2.1 exactly as by 2.1.1 (values, out of range, unknown)', [n]),
+    Check(Format('%d files are read by 2.3.0 exactly as by 2.1.1 (values, out of range, unknown)', [n]),
       (Bad = 0) and (n > 600));
   finally Files.Free; end;
 end;
@@ -1122,7 +1122,7 @@ begin
     OStr := TGetStr(Bind(OldLib, 'Get_Setting_Str'));
   end;
   Tidy;
-  Check('the version is 2.2.1, and no change of the settings yet (Get_Settings_Gen 0)', SettingsGen() = 0);
+  Check('the version is 2.3.0, and no change of the settings yet (Get_Settings_Gen 0)', SettingsGen() = 0);
 
   TestSameReading;
   TestWebsiteKeys;
