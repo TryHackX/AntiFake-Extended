@@ -1,6 +1,6 @@
 program afforget;
 
-{ AntiFake Extended 2.2.1 - "forget an account" (Engine = mysql).
+{ AntiFake Extended - "forget an account" (Engine = mysql).
 
   For a player who asks for their data to be removed: the row of the account in af_db_profiles
   becomes the empty account of the library (341 zero bytes: no name, no Steam account, no
@@ -29,10 +29,12 @@ program afforget;
   printed. Exit code: 0 done (or nothing to do), 1 refused or failed, 2 wrong arguments.
 
   Built from the library folder (source_dll) with FPC 3.2.2, on Windows:
+    mkdir build\tools
     fpc -Mobjfpc -Sh -O2 -Fu. -Fi. -FUbuild/tools -FEbuild/tools tools/afforget.pas
   and on Linux i386 (glibc 2.34 and newer have no __libc_csu_init/fini, which the start code of
   FPC 3.2.2 names), with the compiler and the units build.sh takes (FPC and FPCUNITS, e.g.
   /usr/local/bin/ppc386 and /usr/local/lib/fpc/3.2.2/units/i386-linux):
+    mkdir -p build/tools
     "$FPC" -Pi386 -Tlinux -Mobjfpc -Sh -O2 -Fu. -Fi. "-Fu$FPCUNITS/*" -FUbuild/tools -FEbuild/tools
         -k--defsym=__libc_csu_init=0 -k--defsym=__libc_csu_fini=0 tools/afforget.pas }
 
@@ -273,6 +275,11 @@ begin
     Exit(1);
   end;
   LoadSettingsText(Text, S, Bad, Unknown);
+  if S.Setup <> '' then
+  begin
+    Say(S.Setup + ': ' + SettingsPath);
+    Exit(1);
+  end;
   if (S.MysqlEngine <> ENGINE_MYSQL) or (Trim(S.MysqlHost) = '') then
   begin
     Say('This settings.ini has no shared database (Engine = mysql with MysqlHost): ' + SettingsPath);

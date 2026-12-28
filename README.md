@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.3.0
+# AntiFake Extended System Advanced 2.4.0
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -25,11 +25,12 @@ and does not get in its way.
 12. [Every setting](#every-setting)
 13. [Building from source](#building-from-source)
 14. [Troubleshooting](#troubleshooting)
-15. [Changes in 2.3.0](#changes-in-230)
-16. [Changes in 2.2.1](#changes-in-221)
-17. [Changes in 2.2.0](#changes-in-220)
-18. [Changes in 2.1.1](#changes-in-211)
-19. [Changes in 2.1](#changes-in-21)
+15. [Changes in 2.4.0](#changes-in-240)
+16. [Changes in 2.3.0](#changes-in-230)
+17. [Changes in 2.2.1](#changes-in-221)
+18. [Changes in 2.2.0](#changes-in-220)
+19. [Changes in 2.1.1](#changes-in-211)
+20. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -40,7 +41,7 @@ Soldat server
   |
   |  events: join, leave, tick, chat, admin command
   v
-antifake.pas (ScriptCore 3, about 1100 lines)
+antifake.pas (ScriptCore 3)
   |  reads the players, passes commands on, prints lines
   v
 antifake_dll.dll / .so (native, threads of its own)
@@ -99,31 +100,45 @@ password that contains ` ;` itself goes in double quotes (`MysqlPassword` and `S
 lose them; any other value keeps quotes as they are). `SteamApiKey` belongs only in the
 server's own `settings.ini`; never publish it, or the file with it still in there.
 
-At start, the console gets a line like `version 2.3.0, settings read (N out of range, N
+At start, the console gets a line like `version <x>, settings read (N out of range, N
 unknown)`: how many settings.ini lines were outside their range and kept their default, and
-how many were not recognised. A retention key (`AddressDays`, `MaxAddresses`, `NameDays`,
-`HwidDays`, `VisitKeepDays`, `VisitKeepCount`, `GeoKeepDays`) written with an empty or wrong
-value adds `no valid value for <key>: trimming paused` to that line: nothing is cut until it is
-fixed and the settings are read again. A key that is not there at all keeps its default.
+how many were not recognised, with the first three names (`not a key: ...`). Two kinds of mistakes
+do more than that, so a slip of the pen never deletes anything:
+
+- **A retention key** (`AddressDays`, `MaxAddresses`, `NameDays`, `HwidDays`, `VisitKeepDays`,
+  `VisitKeepCount`, `GeoKeepDays`) with an empty or wrong value, or with its name mistyped by a
+  letter or two (`AdressDays`), adds `no valid value for <key>: trimming paused` to that line:
+  nothing is cut until it is fixed and the settings are read again. With `Engine = mysql` the other
+  servers take that limit as "for ever" meanwhile and do not cut by it either. A key that is not
+  there at all keeps its default.
+- **A file that says nothing sure about the database**: settings.ini cannot be read, `Engine` is
+  none of the three words, or `Engine = mysql` or `mirror` stands with a `MysqlServerId` that is no
+  number. The run then works on the database file alone and nothing is cut, not even by
+  `ProfileDays`. What the players do in such a run goes into the file and nobody puts it into the
+  shared database later: the next start with a right settings.ini reads the database instead. So
+  fix the line and start the server again soon.
 
 ---
 
 ## Commands
 
 `/antifake` prints all of them, and shows a player only what that server lets them use;
-`/af_help <command>` (`!af_help` for a player) explains one, within the same reach. The
+`/af_help <command>` (`!af_help` for a player) explains one, also in the forms below
+(`/af_help visitsp`), within the same reach. The
 commands ZitroStats has as well carry the prefix `af_`: `af_search`, `af_status`, `af_help` and
 the pages of a list, `af_next`, `af_prev` and `af_page n`; the same names without the underscore
 work too (`/afsearch`, `!afnext`).
 
-Admins type `/`; everybody else types `!` in the chat.
+Admins type `/`; everybody else types `!` in the chat. An answer that names another command - the
+next page of a list, a usage line - names it the way that works for the one who asked.
 
 **Naming an account.** `<name>` is a nick or a part of it, `#id` an account number. One letter
 is enough, and the closest name wins: the whole name, then a name that begins with the text, then
 one with a word that begins with it, then any other; between two of the same kind a player on
 the server first, then the shorter name (`u` finds `up` before `hardkorowy koksu`), then the one
 that played last. `/af_search` lists its results the same way, without looking at who is on
-the server.
+the server. Only the name an account has now counts; when nobody has it, the answer points to
+`/searchall`, which looks through the older ones.
 
 **Names, `#numbers` and quotes.** `#12` means account 12. When a player is also named exactly
 `#12`, the account still answers, with a note of how to write the name in quotes to reach the
@@ -163,7 +178,7 @@ nobody holds or a server without ZitroStats is said so.
 
 | Command | What it does |
 | :-- | :-- |
-| `!af_days [7d\|30d]` | on how many days of the period you began a visit, and how many visits are kept; no dates. `PlayerVisits` decides it |
+| `!af_days [7d\|30d]` | on how many of the last 7 or 30 days, today included, you began a visit, and how many visits are kept; no dates. `PlayerVisits` decides it |
 | `!af_balance` | your time recorded: the share playing and the share spectating. `PlayerStatus` decides it |
 | `!af_help <command>` | one command explained: its form, what it answers and its ranges; a command of the admins or out of your reach is not told |
 
@@ -172,7 +187,7 @@ nobody holds or a server without ZitroStats is said so.
 | Command | What it does |
 | :-- | :-- |
 | `/af_search <name>` | accounts whose current name contains this |
-| `/searchall <name>` | the same, through every name ever used |
+| `/searchall <name>` | the same, through every name ever used; `Name found` is the one that matched, the closest of them |
 | `/smartsearch [lev\|jaro\|token] [min %] [all] <name>` | names that are nearly this one |
 | `/statusa <name\|#id>` | one account: when, how long, from where, what it is tied to |
 | `/privacy <n\|s\|h\|i> <name\|#id>` | what the account uses now |
@@ -200,9 +215,9 @@ full list of words.
 
 | Command | What it does |
 | :-- | :-- |
-| `/visits [name] [7d\|30d\|all] [masked\|clean]` | when, how long and from where |
-| `/uniquevisits [name] [7d\|30d\|all] [masked\|clean]` | one row per address |
-| `/locations [name] [7d\|30d\|all]` | one row per country |
+| `/visits [name] [range] [masked\|clean]` | when, how long and from where |
+| `/uniquevisits [name] [range] [masked\|clean]` | one row per address, with the last visit from it |
+| `/locations [name] [range]` | one row per country, with the last visit from there |
 | `/visitsp`, `/visitsid`, `/visitsi` and the same for `uniquevisits` and `locations` | the same about the account in a row of your last list, in a slot, or at a position of the ZitroStats ranking (see above) |
 | `/visitstats [range]` | the countries of the whole server, with shares |
 | `/visitstats coverage [7d\|30d]` | what the visits kept miss: no country, no server mark (they may overlap) |
@@ -212,6 +227,15 @@ full list of words.
 | `/locate [name]`, `/locateall` | where the players on the server are: an admin sees the address, the country and its code, the region, the city, the postcode, whether it is a proxy, a server room or a mobile line, the provider and the host name |
 | `/showlocate <n\|s\|h\|i> <name\|#id>` | the places of an account and of every account with the same name, Steam id, computer or address |
 | `/geosearch <place> [key:value]` | accounts that played from there: two letters are the code of a country or a continent (`pl`, `eu`), a longer word a part of the name of a country, a region or a city. The provider, the host name, the postcode and the time zone need their key: `isp:`, `dns:`, `zip:`, `timezone:`; `proxy:1`, `hosting:1`, `mobile:1` narrow it down |
+
+A `range` is `7d` (or any other number of days), `all`, `today`, `yesterday`, one day
+(`2026-09-01`) or two days in order (`2026-09-01..2026-09-20`), the last one whole; without one a
+list covers all the visits kept. A time said wrong is refused with these forms, and the line above
+a list says the time it covers. `masked` leaves only the visits through a VPN or a server room,
+`clean` only the others. `sort:` with `id`, `count`, `time`, `latest` or `first` puts the rows in
+another order than the newest first, and `id-`, `count+`, `time+`, `latest+` and `first-` turn it
+round; `sort:first` shows the first visit of each row instead of the last. A player named like one
+of these words is asked for in double quotes (`/visits "today"`).
 
 `/lastvisitors` typed with `/` is the table above: one row per account, its last visit first,
 with the address and the place. Typed with `!` - by a player, or by an admin who prefers the
@@ -223,14 +247,14 @@ player too - whether a visit came through a VPN is a kind of place, the same as 
 
 | Command | What it does |
 | :-- | :-- |
-| `/multi` | every account tied to another one, closest first |
+| `/multi [sort]` | every account tied to another one, closest first; `id`, `count`, `time`, `latest` or `first` puts them in another order |
 | `/multi <name\|#id>` | one account and everything it is tied to |
-| `/multi strong` | only what is worth telling an admin about |
+| `/multi strong` | only what is worth telling an admin about: the pairs a notice at a join would name, with those an admin has judged after them |
 | `/multi top` | the computers the most accounts have played from |
 | `/multi topaddresses` | the same for addresses |
 | `/multi stats` | how many pairs an admin has judged |
 | `/multiset <id> <id> same\|family\|ignore\|clear` | write down what a pair is |
-| `/af_pair <#a> <#b>` | why two accounts of this server look tied: the points of each signal and of the names, the thresholds of a report and the verdict; a hint, no decision |
+| `/af_pair <a> <b>` | why two accounts of this server look tied: the points of each signal and of the names, the thresholds of a report and the verdict; a hint, no decision. A number alone is the number of an account here; a nick of digits goes in double quotes |
 | `/steamstatus` | how the asking of Steam is going |
 | `/steamstatus freshness` | how old the Steam data is: fresh, to be asked again, of another Steam account, missing (sums only) |
 
@@ -238,7 +262,7 @@ player too - whether a visit came through a VPN is a kind of place, the same as 
 
 | Command | What it does |
 | :-- | :-- |
-| `/storage` | the file, the journal, MySQL and the state |
+| `/storage` | the file, the journal, MySQL and the state. What needs an admin - a database that could not be read, a setting that stops the cutting, a shared database that went back - is also told once to every admin in the game, whenever they come |
 | `/storage save` | write the whole database now; you hear when it is written |
 | `/storage backups` | the copies that are kept |
 | `/storage restore <name>` | put one back (the old file is kept, never deleted); it is read at the next start |
@@ -272,13 +296,11 @@ PlayerHelp = all             ; !antifake and the pages of a list
 PlayerLastVisitors = all     ; !lastvisitors - who came, when and for how long, no addresses
 ```
 
-With `self`, a player who names somebody else with `!visits`, `!uniquevisits` or `!locations`
-(or uses a slot, a row of a list or a ranking position with any command) is told that on this
-server they may ask only about themselves; a range or a filter is still fine (`!visits 7d`).
-The other `self` commands (`!steam`, `!af_status`, `!locate`) leave a name out and answer
-about the player who asks. With `all` the player asks about anybody the way an admin does.
-`PublicCommands = 0` turns every `!` command off at once, whatever these say. Admins always
-have everything through `/`.
+With `self`, a player who names somebody else, or uses a slot, a row of a list or a ranking
+position, is told that on this server they may ask only about themselves; a range or a filter
+of the visits is still fine (`!visits 7d`). With `all` the player asks about anybody the way an
+admin does. `PublicCommands = 0` turns every `!` command off at once, whatever these say. Admins
+always have everything through `/`.
 
 `!lastvisitors` has its own reach, `PlayerLastVisitors`: the list itself is about other players,
 so `off` and `self` both mean admins only, and only `all` opens it to players - who then see it
@@ -303,20 +325,27 @@ provider; an admin sees the address and everything known about the place.
 Flood protection is the same idea as the heavy lists of ZitroStats: one command per player per
 `CommandCooldownSeconds` (3), one list per `HeavyCooldownSeconds` (10), and at most
 `MaxListsPerSecond` (3) lists a second on the whole server. `!mystatus` and `!statusa` count as
-lists, because they read every account. Admins are not held back.
+lists. Admins are not held back.
 
 ---
 
 ## Visits and where people play from
 
 **Which account a player is.** At every join, and at every change of nick, the account is
-found by the Steam account, or else by a computer it played from - for a player with Steam only
-an account without a Steam account of its own, since one with its own Steam account belongs to
-somebody else. The name and the address never decide. Nothing known: a new account. When
-Steam answers after the join and the answer points to another account, the player is moved
-there and what the join wrote into the first one is taken out again (a "correction" in the
-console). Each account keeps its names, Steam accounts, computers and addresses, each with its
-logins, play time and first and last use, and its visits.
+found by the Steam account, or else by a computer it played from. Of several accounts of that
+computer it is one without a Steam account of its own, the one the computer was used on last. An
+account with its own Steam account belongs to somebody: a player with another Steam account never
+gets it, and a player without Steam only when the computer has no other account. The name and the
+address never decide. Nothing known: a new account.
+
+Steam answers a moment after the join, and the join waits for that answer for 8 seconds at
+most: until then the player is in `/online` without an account, and `!mystatus` and the other
+commands about oneself say what they wait for. When Steam refuses or stays silent, the computer
+decides; a player without Steam therefore gets the account 8 seconds after the join, and the
+play time counts from the join. When Steam answers later than that and the answer points to
+another account, the player is moved there and what the join wrote into the first one is taken
+out again (a "correction" in the console). Each account keeps its names, Steam accounts,
+computers and addresses, each with its logins, play time and first and last use, and its visits.
 
 **The demo recorder.** A server with `AutoRecord = 1` in `server.ini` records its demos through a
 player of its own, "DEMO", that Soldat counts as human: it has no computer, the address 0.0.0.0
@@ -338,7 +367,8 @@ look at that slot.
 Every join is written into the account: when it started, how long it lasted, the name, the
 computer, the address, the country, and how sure that location is. Joining and leaving in a
 loop does not make new rows: a visit from the same address is extended for
-`VisitCooldownMinutes` (10). An account keeps `VisitKeepCount` (50) visits, not older than
+`VisitCooldownMinutes` (10); with 0 it is extended all day, so an account has one visit a day for
+each address. An account keeps `VisitKeepCount` (50) visits, not older than
 `VisitKeepDays` (365); `VisitKeepCount = 0` means the most an account can keep, 200. With
 `Engine = mysql` these are the limits in effect of every server ([A website](#a-website)).
 A visit keeps its own name, address and computer: `AddressDays`, `NameDays` and `HwidDays` cut
@@ -362,9 +392,10 @@ only limits how many run at once; `1` makes them strictly one at a time); a look
 answer pauses the next ones for a minute, then two, four and so on, up to 30 minutes, and when
 ip-api.com says its own limit is reached, they wait as long as it asks. An address that could
 not be located is asked about again after `RetrySeconds` (600), a location older than
-`RefreshDays` (90) is looked up again at the next join from it, and one that has not been
-looked up for `GeoKeepDays` (365) is forgotten by the daily cleanup. Local and private
-addresses (and IPv6 ones) are never looked up.
+`RefreshDays` (90) is looked up again when somebody plays from it, and one that has not been
+looked up for `GeoKeepDays` (365) is forgotten by the daily cleanup. The addresses of everybody on
+the server are looked at once a minute, so a visit gets its place also when the service did not
+answer at the join. Local and private addresses (and IPv6 ones) are never looked up.
 
 Once a join's address is located, the server tells everybody "`<name>` joined from `<place>`"
 (`ColorGood`); at most one such line is sent a tick, so a wave of joins is announced one at a
@@ -401,8 +432,9 @@ process list or a crash report.
 refusing the key (HTTP 401 or 403), or an answer that is not data. Steam refusing the key
 stops the questions with one line in the console; nothing more is asked until `SteamApiKey`
 changes. Any other failure pauses the next batch for a minute, then two, four and so on, up to
-an hour. At most 500 accounts wait for their turn; one already asked about within
-`SteamRefreshDays` is not asked again.
+an hour; the accounts of the one that failed wait for another turn, at most three times until
+Steam answers about them, and then for the next join of their players. At most 500 accounts wait
+for their turn; one already asked about within `SteamRefreshDays` is not asked again.
 
 ---
 
@@ -429,7 +461,15 @@ With those numbers **every shared computer is reported**, and a shared address o
 is not - a whole block behind one address is not worth a word. A pair has at most 4 signals
 (computer, Steam, address or network, name); `MultiAccountMinSignals` 5 or 6 counts as 4.
 `MultiAccountByAddress = 0` leaves addresses and networks out, so only a shared computer or
-Steam account ties two accounts.
+Steam account ties two accounts. Two names made of signs alone (`***`) are the same name only
+when they are the same signs.
+
+The second line of the notice has the commands for that account:
+`/multi #162 to look at it; /multiset #162 <id> same|family|ignore ends it for that pair.`
+
+`/statusa` and `!mystatus` name the closest of the tied accounts, first of all one nobody has
+judged. The title is "Looks like one person with" only for a pair the notice would name, and
+"Tied to other accounts" for any other; a pair an admin has judged has the decision behind it.
 
 `/multi` always shows everything, whatever the threshold is: one row per account tied to at
 least `MultiAccountMinLinks` (1) others - how many it is tied to, the score and the closest of
@@ -444,7 +484,8 @@ and `/multi top` is there to find exactly that; only more than `MultiAccountMaxS
 `MultiAccountMaxLinks` (25) tied accounts are collected per account.
 
 An admin writes down what a pair really is with `/multiset <id> <id> same|family|ignore|clear`.
-A pair that has been judged is never reported again.
+A pair that has been judged is never reported again. A decision needs two accounts that hold
+somebody; when it cannot be written down, the answer says why.
 
 ---
 
@@ -456,8 +497,9 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
 - **While it loads.** Every command except `/antifake` (or `!antifake`) answers "The database
   is still being read; try again in a moment." until the database has been read.
 - **A `/recompile` while people are playing** tells the admins in the game, the console and the
-  log once the database has been read again: `AntiFake Extended 2.3.0: script compiled, database
-  N accounts loaded in X ms` (or `..., but the database could not be read`).
+  log once the database has been read again: `AntiFake Extended <x>: script compiled, database N
+  accounts loaded in X ms` (or `..., but the database could not be read`). The notices about the
+  players who are there already are not said again, and their logins are not counted again.
 - **A journal.** Every `JournalSeconds` (10) whatever changed - logins, play time, visits, what
   Steam said - is appended to `nickreg/antifake.jrn`, so a server that is killed loses seconds instead
   of the quarter of an hour between two full writes. The journal carries the size and the time
@@ -521,7 +563,12 @@ and every command an admin gave it, with the admin's name, one dated line each. 
 of players with the numbers of their accounts, and whatever the admins typed, addresses included:
 a player who asks for their data to be removed is in it too
 ([Forgetting an account](#forgetting-an-account), step 7). The lines are written by a thread of
-their own, never by the game thread.
+their own, never by the game thread. When a month ends its file becomes `antifake-YYYY-MM.log`
+and a new one begins. `LogKeepDays` under `[Diagnostics]` deletes such a month once it ended that
+many days ago, and the log says so; a line then lives that long and one month at most. 0, as it
+comes, keeps every month. The other logs have no such term: `trace.log` is for the time you look
+for a fault (`Trace = 1`) - delete it after that - and the same lines of the console stay in
+`logs/consolelog-*.txt` of the Soldat server.
 
 ---
 
@@ -584,6 +631,9 @@ on each server until their next start.
   turns on one row of `af_db_meta`, so any number of servers can write at once. Of two decisions
   of the admins about one pair, of two lookups of one address and of two answers of Steam about
   one account, the newer one stays.
+- **The clocks.** Newer means by the clock of the game server, so every server of one database
+  needs the same time zone and a right clock. On Linux a running server keeps the offset it
+  started with: restart the servers after the clocks have changed for summer or winter time.
 - **New players.** A player new on two servers at once becomes one account the way a join finds
   one on a single server: through the Steam account, or - when the database does not know it -
   through the computer of an account without Steam (the database compares the Steam account and
@@ -641,7 +691,7 @@ For a player who asks for their data to be removed, with `Engine = mysql` (the t
    seen by the second), and one that joined the database but publishes nothing - a server before
    2.2.0, whose running the database cannot show. With every server stopped, wait the 10 minutes
    or repeat with `--force`; on a database of 2.1.1 servers only, `--force` is always needed. The
-   tool is built in `source_dll` with
+   tool is built in `source_dll` with `mkdir -p build/tools` (Windows: `mkdir build\tools`) and
    `fpc -Mobjfpc -Sh -O2 -Fu. -Fi. -FUbuild/tools -FEbuild/tools tools/afforget.pas`; on Linux i386
    add `-Pi386 -Tlinux` (and `"-Fu$FPCUNITS/*"` where `build.sh` needs `FPCUNITS`) and, with glibc
    2.34 or newer, `-k--defsym=__libc_csu_init=0 -k--defsym=__libc_csu_fini=0` (the start code of
@@ -739,8 +789,7 @@ server's database, and the `p` form picks rows of this server only. `/smartsearc
 and the places stay this server's.
 
 `ON DUPLICATE KEY UPDATE col = VALUES(col)` draws a deprecation warning on MySQL 8.0.20 and
-newer; it is kept on purpose, because the alias form that replaces it does not exist in MariaDB
-or MySQL 5.7.
+newer; it is kept on purpose, because the alias form that replaces it does not exist in MariaDB.
 
 ---
 
@@ -911,7 +960,7 @@ Write all six digits: `FFF` is read as `000FFF`, a dark blue.
 | `[Commands]` | which events the script listens to (`AdminCommands = 0` leaves out the admins in the game; the server console and the remote admin always work), the flood limits, lines per tick (1-10) |
 | `[PlayerCommands]` | what a player may ask with `!` |
 | `[Colors]` | the colours of everything AntiFake writes |
-| `[Diagnostics]` | the trace (`logs/antifake/trace.log`) |
+| `[Diagnostics]` | the trace (`logs/antifake/trace.log`), and how long the log is kept (`LogKeepDays`) |
 | `[Geo]` | locating addresses |
 | `[Visits]` | the visit log, and how many rows `/lastvisits` and `/lastvisitors` show |
 | `[MultiAccounts]` | the score, the thresholds and the limits |
@@ -989,11 +1038,15 @@ of the old version: delete it and restart the server.
 **`/steam` says nothing comes back.** `/steamstatus` says why: no curl, no answer in time, Steam
 refusing the key, or an answer that is not data.
 
-**The database could not be read.** Nothing is written over it. Put a copy back with
-`/storage restore <name>` (the names are in `/storage backups`), or move the unreadable file
-aside and rename `nickreg/antifake.dat.bak` to `nickreg/antifake.dat`; then restart. With
-`Engine = mirror` or `mysql` the start reads the database instead when it can, and puts the
-unreadable file aside by itself.
+**The database could not be read.** Nothing is written over it and nobody gets an account; every
+admin in the game hears it once, and every command but the help and `/storage` says so.
+`/storage` has the reason. A file that another program holds (a copy being made, a virus scan) is
+tried again for two seconds first; when it stays closed, let it go and restart. When the content
+is broken, put a copy back with `/storage restore <name>` (the names are in `/storage backups`),
+or move the file aside and rename `nickreg/antifake.dat.bak` to `nickreg/antifake.dat`; then
+restart. With `Engine = mysql` the start reads the shared database instead when it can, and puts
+the file aside by itself; so does `Engine = mirror` with its copy, but only for a broken file - one
+that is only held is newer than the copy, and is left where it is.
 
 **MySQL: `Access denied`.** The user, the password or the host part of the user (`'user'@'%'`
 or `'user'@'localhost'`) do not match; the same login works in `mysql -h <host> -u <user> -p`.
@@ -1012,13 +1065,19 @@ nothing is cut until it publishes its limits. Bring it to 2.2.0 and start it, or
 for good and stopped - retire it ([A website](#a-website)).
 
 **`/storage`: "trimming paused: settings.ini has no valid value for ...".** A retention key of
-this server's settings.ini is empty or wrong. Write a valid value and read the settings again
-(or start the server); until then nothing is cut, and an account keeps at most 200 visits.
+this server's settings.ini is empty, wrong or mistyped (`AddressDays (AdressDays is not a key)`).
+Write a valid value and read the settings again (or start the server); until then nothing is cut,
+and an account keeps at most 200 visits.
+
+**`/storage`: "trimming paused: Engine = ... is none of local, mirror, mysql"**, "MysqlServerId =
+... is not a number" or "settings.ini cannot be read". The run works on its file alone
+([Installation](#installation)): fix the line or the rights of the file and start the server again.
 
 **Shared database status "paused: the database went back".** The newest change of the shared
 database is older than what this server had read already - a copy of the database was put
-back. Nothing goes in or out, and the changes of this server wait beside its file. Start every
-server again: each start sends what waited and then reads the database whole.
+back. Nothing goes in or out, and the changes of this server wait beside its file; every admin in
+the game hears it once, and the log has the numbers. Start every server again: each start sends
+what waited and then reads the database whole.
 
 **"cleanup: waits for the first exchange with the shared database".** With `Engine = mysql` the
 cleanup runs only after this run has reached the database once; `/storage` shows why it has not.
@@ -1032,6 +1091,58 @@ still be wider - a long place, provider or host name - is cut at 98 characters a
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
 
 ---
+
+## Changes in 2.4.0
+
+Upgrading from 2.3.0: replace `antifake.pas` and the library together (the script asks the library
+for something 2.3.0 does not have). The old `settings.ini` works as it is; its one new key is
+`LogKeepDays` under `[Diagnostics]`. The database file, the journal, the record of an account and
+the shared database keep their layout: servers of 2.3.0 and of 2.4.0 work on one database.
+
+- **A join waits for Steam**, at most 8 seconds, before the account is chosen, so the admins hear
+  of the right one at once and nobody else's account gets the date of today. Meanwhile the own
+  commands of the player say that Steam has not answered yet.
+- **Two people on one computer** stay on their own accounts, also when a server joins a shared
+  database: a player without Steam gets the account without Steam that played there last.
+- **The decision of an admin about a pair** always goes to the right accounts of a shared
+  database, and one that was taken back does not return after a restart. `/multiset` says why it
+  refuses.
+- **The notice about tied accounts** names them with `#` (`/multi #162`), and a `/recompile` does
+  not repeat it. `/statusa` says "Looks like one person with" only for a pair the notice would
+  name, `/multi strong` lists only pairs that reach both thresholds of a report, and two different
+  nicks made of signs alone are no longer taken for one name.
+- **A mistake in `settings.ini` deletes nothing**: a file that cannot be read, an unknown
+  `Engine`, a `MysqlServerId` that is no number and a limit without a valid value or with its name
+  mistyped hold the trimming; such a limit holds it on the other servers of the database as well.
+  The first unknown keys are named. With `VisitCooldownMinutes = 0` every day begins a visit of
+  its own.
+- **What an admin has to know** - the database could not be read, a mistake in `settings.ini`, a
+  shared database put back from a copy - is said in one line to every admin in the game. A
+  database file another program holds for a moment is tried again, with `Engine = mysql` the
+  shared database takes its place, and while there is none the commands say so instead of "No
+  account found".
+- **Answers**: a list is not lost when another command follows it, the next player on a slot never
+  sees the list of the one before, and a search that failed says that it did. `/antifake` answers
+  while the database is being read.
+- **Hints and help** use the sign that works for the one who asks (`!af_next` for a player,
+  `/af_next` for an admin). `/af_help` explains every command and form. `!steam`, `!locate` and
+  `!af_status` with the name of somebody else are refused where only the own account may be asked
+  about, and a nick nobody has any more points to `/searchall`.
+- **Lists**: `/uniquevisits` and `/locations` show the last visit of a row, `/multi id` goes by
+  the number of the account, `/searchall` shows the name it found, `!af_days` counts days of the
+  calendar. A time may be `today`, `yesterday` or one day; a time or a sort that is none is
+  refused with those there are; the line above a list says the time and the order, and one below
+  what its numbers mean.
+- **Nicks**: one put on just before leaving goes to the account as well, and two capital Polish
+  letters side by side are kept in the visits.
+- **Places and Steam** catch up after a short failure: the place of a player is asked about again
+  during the visit, lookups that fail together pause the next ones once, and accounts Steam did
+  not answer about are asked about again. A long problem in `/steamstatus` and `/storage` is shown
+  to its end.
+- **The log** keeps the current month; the months before are `antifake-<year>-<month>.log` beside
+  it. `LogKeepDays` (0, for ever) removes those older than that. No line is lost when another
+  program holds the file for a moment.
+- The copy for a website counts the logins of an account under all its names.
 
 ## Changes in 2.3.0
 

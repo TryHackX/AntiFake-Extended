@@ -17,6 +17,8 @@ const
   KIND_GEO_MATCH = 5;
   KIND_ALL_LOC = 6;
 
+  { /multi without a sort: the accounts that look the most like one person first }
+  SORT_CLOSEST = -1;
   SORT_ID_UP = 0;
   SORT_ID_DOWN = 1;
   SORT_COUNT_UP = 2;
@@ -80,7 +82,7 @@ const
 
   VISITS_MAGIC = $53545356;   { "VSTS": the visit section at the end of the database }
   DEF_ACTIVE_DAYS = 30;
-  AF_VERSION = '2.3.0';
+  AF_VERSION = '2.4.0';
   { where the data lives (Engine in settings.ini) }
   ENGINE_BIN = 0;      { local: the file alone }
   ENGINE_MIRROR = 1;   { the file, with a copy of it in the database for a website, read back at
@@ -264,6 +266,7 @@ type
     MaxListsPerSecond: Integer;
     PublicCommands: Boolean;
     Trace: Boolean;
+    LogKeepDays: Integer;     { how long a finished month of antifake.log is kept, 0 = for ever }
     LinesPerTick: Integer;
     MaxQueuedLines: Integer;
     ActiveDays: Integer;          { how long an entry counts as one the account still uses }
@@ -353,6 +356,13 @@ type
     { the limits of how long data is kept (RET_KEYS of af_settings.inc, by their number) whose line
       in settings.ini is empty or no valid number: the cutting waits until they are fixed }
     RetBad: TAntiFakeRetBad;
+    { the name in settings.ini taken for a mistyped one of such a limit ("AdressDays"); '' = none }
+    RetTypo: array[0..6] of string[40];
+    { why it is not known how this server should work - settings.ini cannot be read, an unknown
+      Engine, an Engine with a database and no valid MysqlServerId: the run works on the file alone
+      and cuts nothing. '' = it is known. Settled at the start, a change from a website leaves it }
+    Setup: string;
+    NotKeys: string;    { the first names in settings.ini that are no keys }
     Loaded: Boolean;
     Message: string;
   end;
@@ -507,6 +517,7 @@ var
   SharedLocal: array of LongInt;      { number in the database -> number here, -1 = none }
   SharedVerdictChanges: TVerdictArray = nil;
   SharedVerdictCount: Integer = 0;
+  SharedUndone: TVerdictArray = nil;  { decisions taken back that waited beside the file at the start }
   SharedGeoNew: TStringList = nil;    { addresses located here since the last exchange }
   GeoIndex: TStringList = nil;    { address -> entry in the geo cache }
 
@@ -524,7 +535,10 @@ var
 
   LoadInProgress: Boolean = False;
   LoadComplete: Boolean = False;
+  { nothing may be written over the file: it could not be read, or /storage restore put a copy there }
   LoadError: Boolean = False;
+  { the first of the two: there are no accounts (RunCommandOn, Admin_Warning) }
+  LoadFailed: Boolean = False;
   SaveInProgress: Boolean = False;
   SaveComplete: Boolean = False;
   SaveError: Boolean = False;
@@ -567,10 +581,15 @@ var
   { did this command start a search, or did it answer by itself? The script needs to know
     whether to wait for a result or to stop waiting once the worker is done. }
   CmdStartedTask: array[0..MAX_SLOTS] of Boolean;
+  { Contexts[].Gen when the command was taken: another one now means that its player has left, or
+    that the script has given the command up, and it starts no search any more }
+  CmdGen: array[0..MAX_SLOTS] of Integer;
   CmdCS: TRTLCriticalSection;
   { whether the last command of a slot came from an admin: a table shows an admin every
     address in full, a player only their own }
   ViewerAdmin: array[0..MAX_SLOTS] of Boolean;
+  { the sign of the commands in its answer (SignOf) }
+  ViewerSign: array[0..MAX_SLOTS] of Char;
 
 { What an export hands back as a PChar lives here until the same thread calls again. It is
   per thread: a command answered on a worker and the game thread reading its lines must never

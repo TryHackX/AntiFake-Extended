@@ -655,7 +655,7 @@ begin
   Check('the tables of a website are made', WaitSql('SELECT COUNT(*) FROM information_schema.tables WHERE ' +
     'table_schema = DATABASE() AND table_name IN (''af_web_servers'', ''af_web_requests'', ''af_web_shared'')', '3', 10));
   Check('the layout of the accounts is in af_db_meta (format 6)', Scalar('SELECT value FROM af_db_meta WHERE name = ''format''') = '6');
-  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.3.0'' ' +
+  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.4.0'' ' +
     'AND name = ''afweb server 11'' AND port = 23011 AND data_format = 6 AND codepage = 1250 AND settings IS NOT NULL AND ' +
     'status IS NOT NULL AND started_at IS NOT NULL AND seen_at IS NOT NULL', '1', 15));
   Check('with its limits', Scalar('SELECT retention FROM af_web_servers WHERE server_id = 11') =
@@ -685,7 +685,7 @@ begin
   Check('and its status as JSON', Ok);
   Check('WebState = 0 (server 12): only the limits, no name, no settings, no status', WaitSql('SELECT COUNT(*) FROM ' +
     'af_web_servers WHERE server_id = 12 AND name IS NULL AND port = 0 AND settings IS NULL AND status IS NULL AND ' +
-    'retention LIKE ''AddressDays=180;%'' AND version = ''2.3.0''', '1', 15));
+    'retention LIKE ''AddressDays=180;%'' AND version = ''2.4.0''', '1', 15));
 
   { a change of settings.ini of one server }
   Notices(A);
@@ -1579,6 +1579,27 @@ begin
   Check('the next cleanup finds nothing more (' + R + ')', Pos(', 0 locations and', R) > 0);
 end;
 
+{ ---------------- F. a limit without a valid value ---------------- }
+
+procedure PartF;
+var
+  Id: LongInt;
+begin
+  WriteLn('--- F. a limit without a valid value');
+  A.Extra := '[Website]' + LineEnding + 'WebSettings = 1' + LineEnding + 'WebVerdicts = 1' + LineEnding + '[Retention]' +
+    LineEnding + 'AddressDays = 18O';
+  WriteIni(A, Port);
+  Check('server 11 publishes it as no limit', WaitSql('SELECT retention LIKE ''AddressDays=0;%'' FROM af_web_servers WHERE ' +
+    'server_id = 11', '1', 15));
+  Check('so server 12, with 180 days, cuts no address either', StorageSays(B, 'in effect: addresses for ever'));
+  Id := Request(0, 'shared', 'Retention.AddressDays=180', '', 'Admin3');
+  Check('the website sets 180 days, the value in use anyway (' + Answer(Id, 20) + ')',
+    Answered(Id, 'done: 1 shared value(s) set'));
+  Check('server 11 writes it into its file and cuts again', StorageSays(A, 'in effect: addresses 180 d / 50') and
+    (Pos('AddressDays = 180', ReadBytes(A.Ini)) > 0));
+  Check('and so does server 12', StorageSays(B, 'in effect: addresses 180 d / 50'));
+end;
+
 procedure Tidy;
 begin
   DeleteMatching(WorkDir + 'afweb-*');
@@ -1640,6 +1661,7 @@ begin
     PartMark;
     PartD;
     PartE;
+    PartF;
   except
     on E: Exception do
     begin

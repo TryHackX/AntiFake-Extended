@@ -71,6 +71,9 @@ const
   AFS_PAGE = 500;       { rows of the other servers per question }
   SHARED_MAGIC = $48534641;   { "AFSH": the numbers beside the file }
   SHARED_FORMAT = 1;
+  { "UNDO": the last part of that file, the decisions taken back. 2.3.0 stops reading before it, so
+    the format stays 1 }
+  SHARED_UNDO_MAGIC = $4F444E55;
 
 type
   TSharedItem = record
@@ -184,6 +187,7 @@ begin
   SharedDirtyArr := nil;
   SharedLocal := nil;
   SharedVerdictCount := 0;
+  SharedUndone := nil;
   SharedGrow(ProfileCount);
 end;
 
@@ -498,14 +502,16 @@ begin
 end;
 
 { Which account here is which account of the database, and what changed here that the database
-  has not got yet, with the state before it. It belongs to the file on disk - its size and time
-  are in it - and is only written while memory has the numbers of that file. The caller holds
-  SharedDiskCS (SharedWriteDisk below). }
+  has not got yet, with the state before it, and the decisions taken back (a decision that stands
+  is in the file itself, one taken back is nowhere else). It belongs to the file on disk - its size
+  and time are in it - and is only written while memory has the numbers of that file. The caller
+  holds SharedDiskCS (SharedWriteDisk below). }
 procedure SharedWriteDiskNow;
 var
   Ids, PendIdx: array of LongInt;
   PendBase: array of AnsiString;
-  n, m, k, Len: LongInt;
+  Undone: TVerdictArray;
+  n, m, k, u, Len: LongInt;
   FS: TFileStream;
   W: LongWord;
   Seq, Size: Int64;
@@ -522,7 +528,9 @@ begin
   finally LeaveCriticalSection(SharedCS); end;
   PendIdx := nil;
   PendBase := nil;
+  Undone := nil;
   m := 0;
+  u := 0;
   LockProfiles;
   try
     n := ProfileCount;
@@ -542,6 +550,13 @@ begin
         Inc(m);
       end;
     end;
+    SetLength(Undone, SharedVerdictCount);
+    for k := 0 to SharedVerdictCount - 1 do
+      if SharedVerdictChanges[k].Verdict = VERDICT_NONE then
+      begin
+        Undone[u] := SharedVerdictChanges[k];
+        Inc(u);
+      end;
   finally UnlockProfiles; end;
   EnterCriticalSection(SharedCS);
   try
@@ -565,6 +580,10 @@ begin
           FS.WriteBuffer(Len, SizeOf(Len));
           if Len > 0 then FS.WriteBuffer(PendBase[k][1], Len);
         end;
+        W := SHARED_UNDO_MAGIC;
+        FS.WriteBuffer(W, SizeOf(W));
+        FS.WriteBuffer(u, SizeOf(u));
+        if u > 0 then FS.WriteBuffer(Undone[0], u * SizeOf(TPairVerdict));
         { on the disk before the rename: a power cut right after it would otherwise leave the
           new name on blocks that were never written, and the next start would refuse the file
           and take the database as it is, without what waited here (AF-29: not on the disk, the
@@ -576,7 +595,7 @@ begin
         then took the database as it is at its next start, without what waited here }
       if ReplaceFileAtomic(Name + '.tmp', Name) then
       begin
-        SharedPendingOnDisk := m > 0;
+        SharedPendingOnDisk := (m > 0) or (u > 0);
         SharedDiskAt := GetTickCount64;
       end;
     except
@@ -603,6 +622,7 @@ function SharedReadDisk(out Seq: Int64): Boolean;
     T, CurT, CurLocal: Double;
     n, m, k, G, Idx, Len: LongInt;
     B: AnsiString;
+    V: TVerdictArray;
   begin
     Result := False;
     if not FileExists(SharedDiskName) then Exit;
@@ -637,6 +657,12 @@ function SharedReadDisk(out Seq: Int64): Boolean;
         end;
       end;
       Result := True;
+      { a file of 2.3.0 ends here }
+      if (FS.Read(W, SizeOf(W)) <> SizeOf(W)) or (W <> SHARED_UNDO_MAGIC) then Exit;
+      if (FS.Read(n, SizeOf(n)) <> SizeOf(n)) or (n <= 0) or (n > MAX_VERDICTS * 2) then Exit;
+      SetLength(V, n);
+      if FS.Read(V[0], n * SizeOf(TPairVerdict)) <> n * SizeOf(TPairVerdict) then Exit;
+      SharedUndone := V;
     finally FS.Free; end;
   end;
 
@@ -677,6 +703,14 @@ begin
 end;
 
 { ---------------- the database ---------------- }
+
+{ What is read until the COMMIT is the database of one moment: an account and a decision about it
+  come together. That takes this mode, and the database may have another one by default. }
+procedure SharedOneView(C: TMyConnection);
+begin
+  C.Exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+  C.Exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+end;
 
 function SharedMeta(C: TMyConnection; const Name: string; Lock: Boolean): Int64;
 var
@@ -1127,7 +1161,10 @@ begin
     Last := SharedDiskAt;
   finally LeaveCriticalSection(SharedCS); end;
   if Tell then
+  begin
+    LogEvent('shared database: ' + Why + ' - the changes wait here and go in once it answers');
     Notice(MAX_SLOTS, Settings.ColWarn, 'Shared database: ' + Why + ' - the changes wait here and go in once it answers.');
+  end;
   { what waits is kept beside the file every half a minute, so a server that is killed meanwhile
     still sends it after its next start }
   if GetTickCount64 - Last > 30000 then SharedWriteDisk;
@@ -1150,14 +1187,18 @@ begin
     Inc(SharedRead, Read);
   finally LeaveCriticalSection(SharedCS); end;
   if Back then
+  begin
+    LogEvent('shared database: it answers again, the changes that waited are in');
     Notice(MAX_SLOTS, Settings.ColGood, 'Shared database: it answers again, the changes that waited are in.');
+  end;
 end;
 
 { AF-12: the database has a newest change (DbSeq) older than what this run read already (Cursor):
   a copy of it was put back. What the other servers write now gets numbers this run counts as
   read, so the exchange pauses - nothing goes in or comes back, the changes of this server wait
   (beside the file as well) - until every server is started again: a start sends what waits and
-  then reads the database whole. Raises, so the exchange stops where it is. }
+  then reads the database whole. The admins in the game hear it through Admin_Warning. Raises, so
+  the exchange stops where it is. }
 procedure SharedSeqWentBack(DbSeq, Cursor: Int64);
 var
   Text: string;
@@ -1172,7 +1213,10 @@ begin
     if First then SharedSeqBack := Text else Text := SharedSeqBack;
   finally LeaveCriticalSection(SharedCS); end;
   if First then
+  begin
+    LogEvent('shared database: ' + Text);
     Notice(MAX_SLOTS, Settings.ColWarn, 'Shared database: ' + Text + '.');
+  end;
   raise Exception.Create(Text);
 end;
 
@@ -1183,7 +1227,7 @@ function SharedRound(Pull: Boolean; out Why: string): Boolean;
 var
   C: TMyConnection;
   Items: TSharedItems;
-  Verd, Later, PulledV: TVerdictArray;
+  Verd, SendV, Later, PulledV: TVerdictArray;
   Geo, PulledG: TSharedGeo;
   Answers: TSharedAnswers;
   Rows: TSharedRows;
@@ -1292,7 +1336,9 @@ begin
         end;
         SetLength(Answers, n);
         { the decisions of the admins, with the numbers of the database. One about an account that
-          has not reached the database yet waits for it. }
+          has not reached the database yet waits for it. Verd keeps the numbers of this server: it
+          goes back into the queue when the exchange fails after this. }
+        SendV := Copy(Verd);
         LockProfiles;
         try
           for i := 0 to High(Verd) do
@@ -1312,32 +1358,24 @@ begin
                 Later[LaterN] := Verd[i];
                 Inc(LaterN);
               end;
-              Verd[i].A := 0;
-              Verd[i].B := 0;
+              SendV[i].A := 0;
+              SendV[i].B := 0;
             end
             else
             begin
-              Verd[i].A := Lo;
-              Verd[i].B := Hi;
+              SendV[i].A := Lo;
+              SendV[i].B := Hi;
             end;
           end;
         finally UnlockProfiles; end;
         B := TMyBatch.Create(C, AFS_VERDICT_HEAD, AFS_VERDICT_TAIL);
         try
-          for i := 0 to High(Verd) do
+          for i := 0 to High(SendV) do
           begin
-            if (Verd[i].A <= 0) or (Verd[i].B <= 0) or (Verd[i].A = Verd[i].B) then Continue;
-            if Verd[i].A < Verd[i].B then
-            begin
-              Lo := Verd[i].A;
-              Hi := Verd[i].B;
-            end
-            else
-            begin
-              Lo := Verd[i].B;
-              Hi := Verd[i].A;
-            end;
-            B.Add(SharedVerdictRow(Lo, Hi, Verd[i], SeqText, Sid));
+            Lo := Min(SendV[i].A, SendV[i].B);
+            Hi := Max(SendV[i].A, SendV[i].B);
+            if (Lo <= 0) or (Lo = Hi) then Continue;
+            B.Add(SharedVerdictRow(Lo, Hi, SendV[i], SeqText, Sid));
           end;
           B.Flush;
         finally B.Free; end;
@@ -1387,6 +1425,7 @@ begin
       try
         Since := SharedPullSeq;
       finally LeaveCriticalSection(SharedCS); end;
+      SharedOneView(C);
       Top := SharedMeta(C, 'seq', False);
       if Top < Since then SharedSeqWentBack(Top, Since);
       if Top > Since then
@@ -1446,6 +1485,7 @@ begin
           SetLength(PulledG, n);
         finally R.Free; end;
       end;
+      C.Exec('COMMIT');
     except
       on Ex: Exception do
       begin
@@ -1528,7 +1568,7 @@ function SharedJoin(C: TMyConnection; out Note: string): Boolean;
 var
   R: TMyResult;
   BySteam, ByComputer: TStringList;
-  i, j, k, q, Id, NextId, MaxId, Added, Joined, Count, Lo, Hi: Integer;
+  i, j, k, q, At, Id, NextId, MaxId, Added, Joined, Count, Lo, Hi: Integer;
   Empty: Boolean;
   Map: array of LongInt;
   Snaps: array of AnsiString;
@@ -1611,10 +1651,11 @@ begin
               if q >= 0 then Id := Integer(PtrInt(BySteam.Objects[q]));
             end;
             { or the account of the same computer that has no Steam account, as a join finds it }
+            At := -1;
             if (Id = 0) and (Hwid <> '') then
             begin
-              q := ByComputer.IndexOf(Hwid);
-              if q >= 0 then Id := Integer(PtrInt(ByComputer.Objects[q]));
+              At := ByComputer.IndexOf(Hwid);
+              if At >= 0 then Id := Integer(PtrInt(ByComputer.Objects[At]));
             end;
             if Id > 0 then
             begin
@@ -1632,6 +1673,12 @@ begin
               finally R.Free; end;
               if SharedUnpack(Data, PR) then SharedMerge3(PC, PB, PR);
               C.Exec(AFS_ROW_HEAD + ' ' + SharedRow(Id, PC, SharedPackData(PC), Version + 1, Seq) + ' ' + AFS_ROW_TAIL);
+              { the row has a Steam account now: the next account of this computer is somebody else }
+              if (At >= 0) and (Steam <> '') then
+              begin
+                ByComputer.Delete(At);
+                BySteam.AddObject(Steam, TObject(PtrInt(Id)));
+              end;
               Inc(Joined);
             end
             else
@@ -1738,7 +1785,7 @@ begin
   Ids := nil;
   V := nil;
   GeoList := nil;
-  C.Exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+  SharedOneView(C);
   try
     Seq := SharedMeta(C, 'seq', False);
     Cur := C.Open('SELECT id, version, data FROM af_db_profiles WHERE data IS NOT NULL');
@@ -1861,8 +1908,8 @@ begin
 end;
 
 { at a start from the file: what this server has that the database may lack - accounts it never
-  sent, and the decisions of the admins (the newer decision stays, so one sent twice changes
-  nothing) }
+  sent, and the decisions of the admins, those taken back too (the newer decision stays, so one
+  sent twice changes nothing) }
 procedure SharedQueueLocal;
 var
   i: Integer;
@@ -1879,12 +1926,19 @@ begin
         SharedDirtyArr[i] := 1;
       end;
     SharedVerdictCount := 0;
-    if Length(SharedVerdictChanges) < VerdictCount then SetLength(SharedVerdictChanges, VerdictCount + 16);
+    if Length(SharedVerdictChanges) < VerdictCount + Length(SharedUndone) then
+      SetLength(SharedVerdictChanges, VerdictCount + Length(SharedUndone) + 16);
     for i := 0 to VerdictCount - 1 do
     begin
       SharedVerdictChanges[SharedVerdictCount] := Verdicts[i];
       Inc(SharedVerdictCount);
     end;
+    for i := 0 to High(SharedUndone) do
+    begin
+      SharedVerdictChanges[SharedVerdictCount] := SharedUndone[i];
+      Inc(SharedVerdictCount);
+    end;
+    SharedUndone := nil;
   finally UnlockProfiles; end;
 end;
 
@@ -2074,6 +2128,13 @@ begin
     RTLEventDestroy(SharedWake);
     SharedWake := nil;
   end;
+end;
+
+function SharedWentBack: Boolean;
+begin
+  EnterCriticalSection(SharedCS);
+  Result := SharedSeqBack <> '';
+  LeaveCriticalSection(SharedCS);
 end;
 
 function SharedStatus: string;

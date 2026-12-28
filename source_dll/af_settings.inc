@@ -2,14 +2,61 @@
   AntiFake Extended - settings.ini: the defaults, the reading and the two ways to ask for a value.
   --------------------------------------------------------------------------------------- }
 
+{ Two rows instead of the whole matrix: the distance only ever needs the row above and the
+  one being filled, so a pair of 20-letter nicks wants 2 x 21 numbers, not 441 - and the
+  fuzzy search compares one name against every profile there is. }
+function LevenshteinDistance(S1, S2: string): Integer;
+var
+  Len1, Len2, i, j, Cost, Prev, Temp: Integer;
+  Row: array of Integer;
+begin
+  Len1 := Length(S1);
+  Len2 := Length(S2);
+  if Len1 = 0 then Exit(Len2);
+  if Len2 = 0 then Exit(Len1);
+  Row := nil;
+  SetLength(Row, Len2 + 1);
+  for j := 0 to Len2 do Row[j] := j;
+  for i := 1 to Len1 do
+  begin
+    Prev := Row[0];          { the value above and to the left }
+    Row[0] := i;
+    for j := 1 to Len2 do
+    begin
+      Temp := Row[j];
+      if S1[i] = S2[j] then Cost := 0 else Cost := 1;
+      Row[j] := Min(Min(Row[j] + 1, Row[j - 1] + 1), Prev + Cost);
+      Prev := Temp;
+    end;
+  end;
+  Result := Row[Len2];
+end;
+
+{ the limits of how long data is kept, by their numbers (the retention in effect, below) }
+const
+  RET_ADDRESS_DAYS = 0;
+  RET_MAX_ADDRESSES = 1;
+  RET_NAME_DAYS = 2;
+  RET_HWID_DAYS = 3;
+  RET_VISIT_DAYS = 4;
+  RET_VISIT_COUNT = 5;
+  RET_GEO_DAYS = 6;
+  RET_KEYS: array[0..6] of string = ('AddressDays', 'MaxAddresses', 'NameDays', 'HwidDays', 'VisitKeepDays',
+    'VisitKeepCount', 'GeoKeepDays');
+
 { ---------------- settings ---------------- }
 
 { Every value of S as it is without settings.ini. 2.2.0 reads into a record of its own as well
   (a change from the website is read on trial before it is written), so the parser fills the
   record it is given; Settings is the one the library runs on. }
 procedure SetDefaultSettingsTo(var S: TAntiFakeSettings);
+var
+  k: Integer;
 begin
   S.RetBad := [];
+  for k := 0 to High(S.RetTypo) do S.RetTypo[k] := '';
+  S.Setup := '';
+  S.NotKeys := '';
   S.GeoEnabled := True;
   S.GeoMaxLookups := DEF_GEO_MAX_LOOKUPS;
   S.GeoRetrySeconds := DEF_GEO_RETRY_SECONDS;
@@ -26,6 +73,7 @@ begin
   S.MaxListsPerSecond := 3;
   S.PublicCommands := True;
   S.Trace := False;
+  S.LogKeepDays := 0;
   S.LinesPerTick := 4;
   S.MaxQueuedLines := 200;
   S.ActiveDays := DEF_ACTIVE_DAYS;
@@ -257,6 +305,8 @@ begin
   else if K = 'maxlistspersecond' then S.MaxListsPerSecond := SettingInt(Value, 3, 1, 60, Bad)
   else if K = 'publiccommands' then S.PublicCommands := SettingBool(Value, True, Bad)
   else if K = 'trace' then S.Trace := SettingBool(Value, False, Bad)
+  { a value out of the range is 0 as well: a typo deletes nothing }
+  else if K = 'logkeepdays' then S.LogKeepDays := SettingInt(Value, 0, 0, 3650, Bad)
   else if K = 'linespertick' then S.LinesPerTick := SettingInt(Value, 4, 1, 10, Bad)
   else if K = 'maxqueuedlines' then S.MaxQueuedLines := SettingInt(Value, 200, 20, 2000, Bad)
   else if K = 'activedays' then S.ActiveDays := SettingInt(Value, DEF_ACTIVE_DAYS, 0, 3650, Bad)
@@ -374,21 +424,40 @@ begin
     end;
 end;
 
+{ a word of settings.ini as a message shows it: its letters, digits and _, 40 of them at most }
+function SettingWord(const S: string): string;
+var
+  k: Integer;
+begin
+  Result := '';
+  for k := 1 to Length(S) do
+    if (S[k] in ['0'..'9', 'A'..'Z', 'a'..'z', '_']) and (Length(Result) < 40) then Result := Result + S[k];
+end;
+
 { The text of settings.ini into S, the way 2.1.1 read the file: the lines as TStringList splits
   them (CR, LF or both; a UTF-8 BOM is taken off and the text after it turned into the code page
   of the system, as LoadFromFile did), the defaults first, then every line that sets a key, the
-  last one of a key winning. Bad counts the values out of range, Unknown the keys nobody knows. }
+  last one of a key winning. Bad counts the values out of range, Unknown the keys nobody knows.
+  What needs the whole file is settled at the end: S.Setup and the mistyped limits. }
 procedure LoadSettingsText(const Text: AnsiString; var S: TAntiFakeSettings; out Bad, Unknown: Integer);
 var
-  L: TStringList;
+  L, Strange: TStringList;
   M: TMemoryStream;
-  i, Eq: Integer;
-  Line, Key, Val: string;
+  i, k, Eq, WasBad, WasUnknown: Integer;
+  Line, Key, Val, EngineWord, IdWord: string;
+  EngineBad, IdBad: Boolean;
+  Seen: TAntiFakeRetBad;
 begin
   Bad := 0;
   Unknown := 0;
+  EngineWord := '';
+  IdWord := '';
+  EngineBad := False;
+  IdBad := False;
+  Seen := [];
   SetDefaultSettingsTo(S);
   L := TStringList.Create;
+  Strange := TStringList.Create;
   M := TMemoryStream.Create;
   try
     if Text <> '' then M.WriteBuffer(Text[1], Length(Text));
@@ -402,10 +471,53 @@ begin
       if Eq < 2 then Continue;
       Key := Copy(Line, 1, Eq - 1);
       Val := SettingValueOf(Copy(Line, Eq + 1, Length(Line)));
+      WasBad := Bad;
+      WasUnknown := Unknown;
       ApplySettingTo(S, Key, Val, Bad, Unknown);
+      Key := Trim(Key);
+      if Unknown > WasUnknown then
+      begin
+        Key := SettingWord(Key);
+        if Strange.Count < 3 then
+        begin
+          if S.NotKeys <> '' then S.NotKeys := S.NotKeys + ', ';
+          if Key = '' then S.NotKeys := S.NotKeys + '?' else S.NotKeys := S.NotKeys + Key;
+        end;
+        Strange.Add(Key);
+      end
+      else if SameText(Key, 'Engine') then
+      begin
+        EngineBad := Bad > WasBad;
+        EngineWord := SettingWord(Val);
+      end
+      else if SameText(Key, 'MysqlServerId') then
+      begin
+        IdBad := (Bad > WasBad) or (Val = '');
+        IdWord := SettingWord(Val);
+      end
+      else
+        for k := 0 to High(RET_KEYS) do
+          if SameText(Key, RET_KEYS[k]) then Include(Seen, k);
     end;
+    if Strange.Count > 3 then S.NotKeys := S.NotKeys + ', ...';
+    { a name that is no key, one or two letters away from a limit the file has no line for: that
+      limit was meant, and it has no valid value }
+    for i := 0 to Strange.Count - 1 do
+      for k := 0 to High(RET_KEYS) do
+        if not (k in (Seen + S.RetBad)) and
+           (LevenshteinDistance(LowerCase(Strange[i]), LowerCase(RET_KEYS[k])) <= 2) then
+        begin
+          Include(S.RetBad, k);
+          S.RetTypo[k] := Strange[i];
+        end;
+    if EngineBad then
+      S.Setup := 'Engine = ' + EngineWord + ' is none of local, mirror, mysql'
+    else if IdBad and (S.MysqlEngine <> ENGINE_BIN) then
+      S.Setup := 'MysqlServerId = ' + IdWord + ' is not a number from 1 to 100000';
+    if S.Setup <> '' then S.MysqlEngine := ENGINE_BIN;
   finally
     M.Free;
+    Strange.Free;
     L.Free;
   end;
 end;
@@ -419,7 +531,7 @@ type
   end;
 
 const
-  AF_SETTINGS_NEVER: array[0..49] of TAfNeverKey = (
+  AF_SETTINGS_NEVER: array[0..50] of TAfNeverKey = (
     (Section: 'General'; Key: 'DatabaseFile'; Secret: False),
     (Section: 'General'; Key: 'SaveIntervalMinutes'; Secret: False),
     (Section: 'Storage'; Key: 'JournalSeconds'; Secret: False),
@@ -457,6 +569,7 @@ const
     (Section: 'Colors'; Key: 'ColorError'; Secret: False),
     (Section: 'Colors'; Key: 'ColorGood'; Secret: False),
     (Section: 'Diagnostics'; Key: 'Trace'; Secret: False),
+    (Section: 'Diagnostics'; Key: 'LogKeepDays'; Secret: False),
     (Section: 'Geo'; Key: 'MaxLookups'; Secret: False),
     (Section: 'Geo'; Key: 'RetrySeconds'; Secret: False),
     (Section: 'Geo'; Key: 'TimeoutMs'; Secret: False),
@@ -526,6 +639,7 @@ begin
   else if K = 'colorerror' then Result := ColorText(S.ColError)
   else if K = 'colorgood' then Result := ColorText(S.ColGood)
   else if K = 'trace' then Result := IntToStr(Ord(S.Trace))
+  else if K = 'logkeepdays' then Result := IntToStr(S.LogKeepDays)
   else if K = 'maxlookups' then Result := IntToStr(S.GeoMaxLookups)
   else if K = 'retryseconds' then Result := IntToStr(S.GeoRetrySeconds)
   else if K = 'timeoutms' then Result := IntToStr(S.GeoTimeoutMs)
@@ -667,20 +781,12 @@ const
   and read anywhere without a lock: a reader sees the old or the new one. }
 
 const
-  RET_ADDRESS_DAYS = 0;
-  RET_MAX_ADDRESSES = 1;
-  RET_NAME_DAYS = 2;
-  RET_HWID_DAYS = 3;
-  RET_VISIT_DAYS = 4;
-  RET_VISIT_COUNT = 5;
-  RET_GEO_DAYS = 6;
-  RET_KEYS: array[0..6] of string = ('AddressDays', 'MaxAddresses', 'NameDays', 'HwidDays', 'VisitKeepDays',
-    'VisitKeepCount', 'GeoKeepDays');
   { why nothing is cut now }
   HOLD_NONE = 0;          { the limits in effect apply }
   HOLD_NOT_READ = 1;      { this run has not read the other servers of the database yet }
   HOLD_PEER = 2;          { server RetHoldServer joined the database and published no limits }
   HOLD_BAD_SETTING = 3;   { a limit of settings.ini is empty or no valid number (Settings.RetBad), in every engine }
+  HOLD_SETUP = 4;         { it is not known how this server should work (Settings.Setup), in every engine }
 
 type
   TRetValues = array[0..6] of Integer;
@@ -700,7 +806,8 @@ begin
   Result := SharedOn or ((Settings.MysqlEngine = ENGINE_MYSQL) and (Trim(Settings.MysqlHost) <> ''));
 end;
 
-{ "VisitKeepCount, AddressDays": the limits of S whose value in settings.ini is not valid }
+{ "AddressDays (AdressDays is not a key), VisitKeepCount": the limits of S whose value in
+  settings.ini is not valid }
 function RetBadText(const S: TAntiFakeSettings): string;
 var
   k: Integer;
@@ -711,12 +818,24 @@ begin
     begin
       if Result <> '' then Result := Result + ', ';
       Result := Result + RET_KEYS[k];
+      if S.RetTypo[k] <> '' then Result := Result + ' (' + S.RetTypo[k] + ' is not a key)';
     end;
+end;
+
+{ Key is one of those }
+function RetIsBad(const S: TAntiFakeSettings; const Key: string): Boolean;
+var
+  k: Integer;
+begin
+  Result := False;
+  for k := 0 to High(RET_KEYS) do
+    if SameText(Key, RET_KEYS[k]) and (k in S.RetBad) then Result := True;
 end;
 
 function RetentionHold: Integer;
 begin
   Result := HOLD_NONE;
+  if Settings.Setup <> '' then Exit(HOLD_SETUP);
   { AF-01: a limit whose value is not valid holds the cutting in every engine (the lists keep their
     most, MAX_VISITS_HARD visits) until settings.ini is fixed }
   if Settings.RetBad <> [] then
@@ -786,11 +905,14 @@ begin
   end;
 end;
 
+{ the limits this server publishes; one without a valid value counts as no limit, so the other
+  servers cut nothing by it either }
 function RetOwnValues(const S: TAntiFakeSettings): TRetValues;
 var
   k: Integer;
 begin
-  for k := 0 to High(RET_KEYS) do Result[k] := RetOwn(S, k);
+  for k := 0 to High(RET_KEYS) do
+    if k in S.RetBad then Result[k] := 0 else Result[k] := RetOwn(S, k);
 end;
 
 { the published text back into numbers; False unless all seven keys are there, each a number
@@ -853,10 +975,14 @@ begin
     ', places ' + Days(RetEffective(RET_GEO_DAYS));
 end;
 
-{ why nothing is cut now, in words; '' when the limits apply }
+{ why nothing is cut now, in words; '' when the limits apply. The website translates a sentence by
+  its beginning (af_hold_reason of its antifake.php): a new one has to be added there, and the
+  beginnings of these stay as they are. }
 function RetHoldText: string;
 begin
   case RetentionHold of
+    HOLD_SETUP: Result := 'trimming paused: ' + Settings.Setup + ' - nothing is cut until it is fixed and the ' +
+      'server starts again';
     HOLD_NOT_READ: Result := 'trimming waits for the first exchange with the shared database in this run';
     HOLD_PEER: Result := 'trimming paused: server ' + IntToStr(RetHoldServer) + ' has not published its limits ' +
       '(AntiFake before 2.2.0, or not started since) - nothing is cut until it does or is retired';

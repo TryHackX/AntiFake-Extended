@@ -2,6 +2,12 @@
   AntiFake Extended - how alike two names are, and how alike two accounts are.
   --------------------------------------------------------------------------------------- }
 
+{ two names nothing is left of once they are cleaned: the same signs ("***") or not }
+function SameSigns(const A, B: string): Integer;
+begin
+  if (A <> '') and SameText(A, B) then Result := 100 else Result := 0;
+end;
+
 function CalculateSimilarity(Source, Target: string): Integer;
 var
   S1, S2: string;
@@ -10,7 +16,7 @@ begin
   S1 := SanitizeString(Source);
   S2 := SanitizeString(Target);
 
-  if (S1 = '') and (S2 = '') then Exit(100);
+  if (S1 = '') and (S2 = '') then Exit(SameSigns(Source, Target));
   if (S1 = '') or (S2 = '') then Exit(0);
 
   MaxLen := Max(Length(S1), Length(S2));
@@ -99,27 +105,17 @@ begin
   end;
 end;
 
-function TokenSortRatio(S1, S2: string): string;
-begin
-  S1 := SanitizeString(S1);
-  S2 := SanitizeString(S2);
-
-  if (S1 = '') and (S2 = '') then begin Result := '100'; Exit; end;
-  if (S1 = '') or (S2 = '') then begin Result := '0'; Exit; end;
-
-  Result := IntToStr(CalculateSimilarity(SortTokens(S1), SortTokens(S2)));
-end;
-
 function CalculateSimilarityEx(Source, Target: string; AlgoType: Integer): Integer;
+var
+  S1, S2: string;
 begin
-  case AlgoType of
-    ALGO_JARO_WINKLER:
-      Result := JaroWinkler(SanitizeString(Source), SanitizeString(Target));
-    ALGO_TOKEN_SORT:
-      Result := StrToIntDef(TokenSortRatio(Source, Target), 0);
-    else
-      Result := CalculateSimilarity(Source, Target);
-  end;
+  if (AlgoType <> ALGO_JARO_WINKLER) and (AlgoType <> ALGO_TOKEN_SORT) then
+    Exit(CalculateSimilarity(Source, Target));
+  S1 := SanitizeString(Source);
+  S2 := SanitizeString(Target);
+  if (S1 = '') and (S2 = '') then Result := SameSigns(Source, Target)
+  else if AlgoType = ALGO_JARO_WINKLER then Result := JaroWinkler(S1, S2)
+  else Result := CalculateSimilarity(SortTokens(S1), SortTokens(S2));
 end;
 
 { "Poland (ISO: PL)" once the address of a joining player is located, 'Locating...' while its

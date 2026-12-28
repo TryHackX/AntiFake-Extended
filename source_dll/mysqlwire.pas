@@ -6,7 +6,7 @@ unit mysqlwire;
   size, so the usual way - libmysql.dll or libmysqlclient.so next to the server - needs a
   client library built for 32 bits, which is hard to find today. This unit needs none: it
   opens a TCP connection and talks to the database server directly. The database server may
-  be 32- or 64-bit, on this machine or on another one; MySQL 5.7, 8.x, 9.x and MariaDB 10.x
+  be 32- or 64-bit, on this machine or on another one; MySQL 8.x, 9.x and MariaDB 10.x
   and 11.x all speak the same protocol.
 
   Covered: the handshake, the password methods the servers use (mysql_native_password,

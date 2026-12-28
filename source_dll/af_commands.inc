@@ -56,6 +56,105 @@ begin
   else Result := Cmd;
 end;
 
+{ the name a player types for a name of the library }
+function TypedName(const Cmd: string): string;
+begin
+  if (Cmd = 'search') or (Cmd = 'status') or (Cmd = 'help') or (Cmd = 'next') or (Cmd = 'prev') or
+     (Cmd = 'page') then Result := 'af_' + Cmd
+  else Result := Cmd;
+end;
+
+{ ---------------- what every command takes and answers ----------------
+
+  One row per command, for /af_help <command> and for the usage lines. }
+
+type
+  TCommandHelp = record
+    { the names of the library, all of one command }
+    Names: string;
+    { what is typed behind it by an admin and by a player who may ask about anybody; what by a player who may
+      ask only about themselves }
+    Args, OwnArgs: string;
+    { what it answers: to the first two; to the last one where it differs }
+    What, OwnWhat: string;
+  end;
+
+const
+  RANGE_ARG = '[range]';
+  WHO_ARG = '<name/#id>';
+  KIND_ARG = '<n|s|h|i>';
+  SORT_ARG = '[sort]';
+  COMMAND_HELP: array[0..36] of TCommandHelp = (
+    (Names: 'visits'; Args: '[name/#id] [range]'; OwnArgs: RANGE_ARG;
+      What: 'the visits kept: when, how long, from where'; OwnWhat: 'your visits: when, how long, from where'),
+    (Names: 'uniquevisits uvisits'; Args: '[name/#id] [range]'; OwnArgs: RANGE_ARG;
+      What: 'the visits kept, one row per address'; OwnWhat: 'your visits, one row per address'),
+    (Names: 'locations'; Args: '[name/#id] [range]'; OwnArgs: RANGE_ARG;
+      What: 'the visits kept, one row per country'; OwnWhat: 'your visits, one row per country'),
+    (Names: 'lastvisits'; Args: RANGE_ARG; OwnArgs: ''; What: 'the newest visits of everybody'; OwnWhat: ''),
+    (Names: 'lastvisitors'; Args: RANGE_ARG; OwnArgs: ''; What: 'who came, one row per account, the last visit first';
+      OwnWhat: ''),
+    (Names: 'visitstats visitmetrics'; Args: RANGE_ARG; OwnArgs: RANGE_ARG;
+      What: 'the visits of the server by country'; OwnWhat: ''),
+    (Names: 'visitsof whofrom'; Args: '<country or ISO code> [range]'; OwnArgs: ''; What: 'who comes from there';
+      OwnWhat: ''),
+    (Names: 'af_days'; Args: '[7d|30d]'; OwnArgs: '[7d|30d]'; What: 'on how many days you began a visit'; OwnWhat: ''),
+    (Names: 'af_balance'; Args: ''; OwnArgs: ''; What: 'your time: playing and spectating'; OwnWhat: ''),
+    (Names: 'mystatus'; Args: ''; OwnArgs: ''; What: 'your account: first and last visit, time, places, Steam';
+      OwnWhat: ''),
+    (Names: 'statusa'; Args: WHO_ARG; OwnArgs: ''; What: 'an account: first and last visit, time, places, Steam';
+      OwnWhat: ''),
+    (Names: 'status'; Args: '[name/#id]'; OwnArgs: ''; What: 'an account: first and last visit, time, places, Steam';
+      OwnWhat: 'your account: first and last visit, time, places, Steam'),
+    (Names: 'mynames'; Args: SORT_ARG; OwnArgs: SORT_ARG; What: 'the names you used'; OwnWhat: ''),
+    (Names: 'privacy'; Args: KIND_ARG + ' ' + WHO_ARG + ' ' + SORT_ARG; OwnArgs: '';
+      What: 'what the account uses now'; OwnWhat: ''),
+    (Names: 'privacyall'; Args: KIND_ARG + ' ' + WHO_ARG + ' ' + SORT_ARG; OwnArgs: '';
+      What: 'everything the account ever used'; OwnWhat: ''),
+    (Names: 'checkp'; Args: KIND_ARG + ' ' + WHO_ARG; OwnArgs: ''; What: 'the accounts that share this with it';
+      OwnWhat: ''),
+    (Names: 'checkd'; Args: KIND_ARG + ' <value>'; OwnArgs: ''; What: 'the accounts that have this value'; OwnWhat: ''),
+    (Names: 'search'; Args: '<name>'; OwnArgs: ''; What: 'the accounts with this in their name now'; OwnWhat: ''),
+    (Names: 'searchall'; Args: '<name>'; OwnArgs: ''; What: 'the accounts with this in any name they ever used';
+      OwnWhat: ''),
+    (Names: 'smartsearch advancedsearch'; Args: '[lev|jaro|token] [min %] [all|actual] <name>'; OwnArgs: '';
+      What: 'names that are nearly this one'; OwnWhat: ''),
+    (Names: 'listprofiles'; Args: '[sort] [asc|desc]'; OwnArgs: ''; What: 'every account'; OwnWhat: ''),
+    (Names: 'online listprofilesonline listonline showid showprofileid'; Args: ''; OwnArgs: '';
+      What: 'the players here with their slots and accounts'; OwnWhat: ''),
+    (Names: 'locate'; Args: '[name/#id]'; OwnArgs: ''; What: 'where the players here are from';
+      OwnWhat: 'where you are from'),
+    (Names: 'locateall'; Args: ''; OwnArgs: ''; What: 'where every player here is from'; OwnWhat: ''),
+    (Names: 'showlocate'; Args: KIND_ARG + ' ' + WHO_ARG; OwnArgs: '';
+      What: 'the places of an account and of those that share this with it'; OwnWhat: ''),
+    (Names: 'geosearch'; Args: '<city, region, country or its code>'; OwnArgs: ''; What: 'who played from there';
+      OwnWhat: ''),
+    (Names: 'steam'; Args: '[name/#id]'; OwnArgs: ''; What: 'what Steam says: name, country, age, bans';
+      OwnWhat: 'what Steam says about you: name, country, age, bans'),
+    (Names: 'mysteam'; Args: ''; OwnArgs: ''; What: 'what Steam says about you: name, country, age, bans'; OwnWhat: ''),
+    (Names: 'multi multiaccounts'; Args: '[name/#id|sort|strong|top|topaddresses|stats]'; OwnArgs: '';
+      What: 'accounts that look like one person'; OwnWhat: ''),
+    (Names: 'multiset setmulti'; Args: '<id> <id> same|family|ignore|clear'; OwnArgs: ''; What: 'write down what a pair is';
+      OwnWhat: ''),
+    (Names: 'af_pair'; Args: '<#a> <#b>'; OwnArgs: ''; What: 'why two accounts look tied: the points of each sign';
+      OwnWhat: ''),
+    (Names: 'storage afstorage'; Args: '[save|backups|restore <name>|retention|preview visits|mirror]'; OwnArgs: '';
+      What: 'the database and its copies'; OwnWhat: ''),
+    (Names: 'steamstatus'; Args: '[freshness]'; OwnArgs: '';
+      What: 'how the asking of Steam goes; freshness: how old the data is'; OwnWhat: ''),
+    (Names: 'help antifake'; Args: '[command]'; OwnArgs: '[command]'; What: 'the commands, or one of them explained';
+      OwnWhat: ''),
+    (Names: 'next'; Args: ''; OwnArgs: ''; What: 'the next page of your last list'; OwnWhat: ''),
+    (Names: 'prev'; Args: ''; OwnArgs: ''; What: 'the page before in your last list'; OwnWhat: ''),
+    (Names: 'page'; Args: '<page>'; OwnArgs: '<page>'; What: 'that page of your last list'; OwnWhat: ''));
+
+function HelpRow(const Cmd: string): Integer;
+begin
+  for Result := 0 to High(COMMAND_HELP) do
+    if Pos(' ' + Cmd + ' ', ' ' + COMMAND_HELP[Result].Names + ' ') > 0 then Exit;
+  Result := -1;
+end;
+
 { "#12" and "12" both mean account number 12 }
 function AccountNumberOf(const S: string): Integer;
 var
@@ -118,7 +217,11 @@ end;
 
 function MultiStatsText: string;
 begin
-  Result := string(Get_Multi_Stats());
+  { the export gives up after a moment and says zeros; with the lock held already it does not }
+  LockProfiles;
+  try
+    Result := string(Get_Multi_Stats());
+  finally UnlockProfiles; end;
 end;
 
 function RestoreBackupFile(const Name: string): Boolean;
@@ -339,20 +442,24 @@ begin
   finally UnlockProfiles; end;
 end;
 
-{ "#17 Kowal (92, computer+address)" for the closest account, or nothing }
-function MultiSummaryOf(Index: Integer): string;
+{ "3 other accounts, closest #17 Kowal (92, computer+address)" - the closest one no admin has
+  judged yet, else the closest of all with what the admin said - or nothing. Worth: a pair the
+  admins hear about at a join. }
+function MultiSummaryOf(Index: Integer; out Worth: Boolean): string;
 var
   Links: TStringList;
-  i, Other, Bits, Score, Sig, Best, BestIdx, BestBits: Integer;
+  i, Other, Bits, Score, Sig, Rank, Best, BestRank, BestIdx, BestBits: Integer;
   Reasons: string;
 begin
   Result := '';
+  Worth := False;
   Links := TStringList.Create;
   try
     if not GrabProfiles(DrawWait(2000)) then Exit;
     try
       CollectLinks(Index, Links);
       Best := -1;
+      BestRank := -1;
       BestIdx := -1;
       BestBits := 0;
       for i := 0 to Links.Count - 1 do
@@ -360,9 +467,11 @@ begin
         Other := StrToIntDef(Links[i], -1);
         Bits := Integer(PtrInt(Links.Objects[i]));
         Score := LinkScore(Index, Other, Bits, Reasons, Sig);
-        if Score > Best then
+        Rank := PairRank(VerdictOf(Index, Other), Score, Sig);
+        if (Rank > BestRank) or ((Rank = BestRank) and (Score > Best)) then
         begin
           Best := Score;
+          BestRank := Rank;
           BestIdx := Other;
           BestBits := Bits;
         end;
@@ -373,6 +482,8 @@ begin
       Result := Result + ', closest #' + IntToStr(BestIdx) + ' ' +
                 GetProfileActiveName(BestIdx) + ' (' + IntToStr(Best) + ', ' +
                 LinkText(BestBits) + ')';
+      if BestRank = 0 then Result := Result + ': ' + VerdictText(VerdictOf(Index, BestIdx));
+      Worth := BestRank = 2;
     finally UnlockProfiles; end;
   finally Links.Free; end;
 end;
@@ -418,17 +529,23 @@ begin
   Result := Pos(' ' + Cmd + ' ', List) > 0;
 end;
 
-{ the words of /visits that name a range or a filter, not a player; a word in double quotes is
-  a name, also one with ".." in it }
+{ may the one on this slot use the command: an answer sends nobody to one that would be refused }
+function MayUse(Slot: Integer; const Cmd: string): Boolean;
+begin
+  Result := ViewerAdmin[Slot] or (ScopeOfCommand(Cmd) > Ord(NeedsFullScope(Cmd)));
+end;
+
+{ how a command is typed }
+procedure SayUsage(Slot: Integer; const Cmd: string);
+begin
+  Say(Slot, CLR_WARN, 'Usage: ' + PrefixFor(Slot) + TypedName(Cmd) + ' ' + COMMAND_HELP[HelpRow(Cmd)].Args);
+end;
+
+{ the words of /visits that name a time or a filter, not a player }
 function IsVisitKeyword(const S: string): Boolean;
 begin
-  Result := False;
-  if (S <> '') and (S[1] = '"') then Exit;
-  Result := (S = 'all') or (S = 'masked') or (S = 'clean') or (S = 'bycountry') or
-            (S = 'byip') or (S = 'byname') or (Pos('sort:', S) = 1) or (Pos('..', S) > 0);
-  if not Result then
-    if Length(S) >= 2 then
-      if S[Length(S)] = 'd' then Result := StrToIntDef(Copy(S, 1, Length(S) - 1), -1) > 0;
+  Result := IsTimeWord(S) or (S = 'masked') or (S = 'clean') or (S = 'bycountry') or
+            (S = 'byip') or (S = 'byname') or (Pos('sort:', S) = 1);
 end;
 
 { one command per player per CommandCooldownSeconds, one list per HeavyCooldownSeconds and
@@ -496,6 +613,10 @@ begin
   else Result := -1;
 end;
 
+const
+  SORT_WORDS = 'id, count, time, latest, first';
+
+{ one of SORT_WORDS, with a + or - that turns it round; -1 for anything else }
 function ParseSortWord(const S: string): Integer;
 var
   T: string;
@@ -872,14 +993,46 @@ begin
   end;
 end;
 
-{ The account of the player on a slot, or of whoever the words name. Who may name somebody else
-  was settled in Run_Command (the [PlayerCommands] reach), so a player whose reach is "all" gets
-  the answer here like an admin. }
-function TargetOf(Slot: Integer; const Params: string; IsAdmin: Boolean;
-  var Idx: Integer; var Why: string): Boolean;
+{ Nobody by what was typed. A name is looked for among the names in use now only; the older ones have
+  a command of their own, told to whoever may use it (no nick is longer than 24 letters). }
+procedure SayNoAccount(Slot: Integer; const Asked: string);
+var
+  Name: string;
+  Acc: Integer;
+  Typed: Boolean;
+begin
+  Name := ShownText(Trim(Asked));
+  Say(Slot, CLR_WARN, 'No account found for: ' + Name);
+  if IsAccountForm(Trim(Asked), Acc, Typed) or (Length(UnquotedText(Name)) > 24) then Exit;
+  if MayUse(Slot, 'searchall') then
+    Say(Slot, CLR_DATA, 'No account has that name now; ' + PrefixFor(Slot) + 'searchall ' + Name +
+      ' looks through the older names.');
+end;
+
+{ "7" at the end of what was typed, where "7d" was probably meant }
+procedure SayDaysHint(Slot: Integer; const Asked: string);
+var
+  N: string;
+begin
+  N := Copy(Asked, LastDelimiter(' ', Asked) + 1, MaxInt);
+  if IsTimeWord(N + 'd') and (StrToIntDef(N, 0) > 0) then
+    Say(Slot, CLR_DATA, N + 'd means the last ' + N + ' days.');
+end;
+
+{ a time that is none, and how one is said }
+procedure SayNoSuchTime(Slot: Integer; const Asked: string);
+begin
+  Say(Slot, CLR_WARN, 'No such time: ' + ShownText(Asked) + '.');
+  Say(Slot, CLR_DATA, RangeLegend);
+  SayDaysHint(Slot, Asked);
+end;
+
+{ The account of the player on a slot, or of whoever the words name; the slot hears when there is
+  none. Who may name somebody else was settled in Run_Command (the [PlayerCommands] reach), so a
+  player whose reach is "all" gets the answer here like an admin. }
+function TargetOf(Slot: Integer; const Params: string; out Idx: Integer): Boolean;
 begin
   Result := False;
-  Why := '';
   Idx := -1;
   if Trim(Params) = '' then
   begin
@@ -890,18 +1043,14 @@ begin
       Exit;
     end;
     if Slot = CONSOLE_SLOT then
-      Why := 'The console has no account of its own: name the player (a nick, part of it or #number).'
+      Say(Slot, CLR_WARN, 'The console has no account of its own: name the player (a nick, part of it or #number).')
     else
-      Why := 'Your account is not ready yet.';
+      Say(Slot, CLR_WARN, NotReadyText(Slot));
     Exit;
   end;
   Idx := ResolveProfileFor(Slot, Params);
-  if Idx < 0 then
-  begin
-    Why := 'No account found for: ' + ShownText(Trim(Params));
-    Exit;
-  end;
-  Result := True;
+  Result := Idx >= 0;
+  if not Result then SayNoAccount(Slot, Params);
 end;
 
 { ---------------- <command>id <slot> and <command>p <row>, as in ZitroStats ---------------- }
@@ -911,17 +1060,49 @@ const
   TARGET_STEMS = ' visits uniquevisits uvisits locations statusa af_status afstatus steam multi' +
                  ' multiaccounts locate privacy privacyall checkp showlocate ';
   KIND_FIRST = ' privacy privacyall checkp showlocate ';
+  { the forms: the plain command, <command>id, <command>p and <command>i }
+  FORM_NONE = 0;
+  FORM_SLOT = 1;
+  FORM_ROW = 2;
+  FORM_RANK = 3;
+  FORM_ENDING: array[FORM_NONE..FORM_RANK] of string = ('', 'id', 'p', 'i');
+  FORM_PLACE: array[FORM_NONE..FORM_RANK] of string = ('', '<slot>', '<row of your last list>',
+    '<position in the ZitroStats ranking>');
+
+{ the form of a command and the command without its ending; checkp stays checkp }
+function FormOf(const C: string; out Stem: string): Integer;
+begin
+  if not IsKnownCommand(C) then
+    for Result := FORM_SLOT to FORM_RANK do
+    begin
+      Stem := Copy(C, 1, Length(C) - Length(FORM_ENDING[Result]));
+      if (Stem + FORM_ENDING[Result] = C) and (Pos(' ' + Stem + ' ', TARGET_STEMS) > 0) then Exit;
+    end;
+  Stem := C;
+  Result := FORM_NONE;
+end;
+
+{ what is typed behind a command that names an account, in one of its forms }
+function FormArgs(const Stem: string; Form: Integer): string;
+var
+  q, e: Integer;
+begin
+  Result := COMMAND_HELP[HelpRow(InternalName(Stem))].Args;
+  q := Pos('name/#id', Result) - 1;
+  if (Form = FORM_NONE) or (q < 1) then Exit;
+  e := q;
+  while (e < Length(Result)) and not (Result[e] in [']', '>']) do Inc(e);
+  Result := Copy(Result, 1, q - 1) + FORM_PLACE[Form] + Copy(Result, e + 1, Length(Result));
+end;
 
 { /visitsid 3 asks about the player on server slot 3, /visitsp 2 about the account in row 2 of
   the last list the asker got. The command gets its plain name back and the number becomes
   #<account> (a slot is read here: one number under a short lock), @<row> (read by the worker,
   which holds the list - RowTargets) or ^<position> (RankTargets), each behind FORM_MARK. Used =
-  it was one of these forms; Why is not empty when its number is wrong. }
-procedure ExpandTargetForm(var C, P: string; var Used: Boolean; var Why: string);
-const
-  FORM_SLOT = 0;
-  FORM_ROW = 1;
-  FORM_RANK = 2;
+  it was one of these forms; Why is not empty when its number is wrong. Sign and SeesSlots (may
+  /online be named) are of the one who asks: on the game thread, before the command is taken. }
+procedure ExpandTargetForm(var C, P: string; const Sign: string; SeesSlots: Boolean; var Used: Boolean;
+  var Why: string);
 var
   Stem, Head, Num, Tail, Form: string;
   Kind: Integer;
@@ -929,42 +1110,13 @@ var
 begin
   Used := False;
   Why := '';
-  if IsKnownCommand(C) then Exit;     { checkp stays checkp }
-  if (Length(C) > 2) and (Copy(C, Length(C) - 1, 2) = 'id') and
-     (Pos(' ' + Copy(C, 1, Length(C) - 2) + ' ', TARGET_STEMS) > 0) then
-  begin
-    Stem := Copy(C, 1, Length(C) - 2);
-    Kind := FORM_SLOT;
-  end
-  else if (Length(C) > 1) and (C[Length(C)] = 'p') and
-          (Pos(' ' + Copy(C, 1, Length(C) - 1) + ' ', TARGET_STEMS) > 0) then
-  begin
-    Stem := Copy(C, 1, Length(C) - 1);
-    Kind := FORM_ROW;
-  end
-  else if (Length(C) > 1) and (C[Length(C)] = 'i') and
-          (Pos(' ' + Copy(C, 1, Length(C) - 1) + ' ', TARGET_STEMS) > 0) then
-  begin
-    Stem := Copy(C, 1, Length(C) - 1);
-    Kind := FORM_RANK;
-  end
-  else Exit;
+  Kind := FormOf(C, Stem);
+  if Kind = FORM_NONE then Exit;
   Used := True;
+  Form := Sign + C + ' ' + FormArgs(Stem, Kind);
   C := Stem;
   Head := '';
   Tail := Trim(P);
-  Form := CMD_PREFIX + Stem;
-  case Kind of
-    FORM_SLOT: Form := Form + 'id';
-    FORM_ROW: Form := Form + 'p';
-    else Form := Form + 'i';
-  end;
-  if Pos(' ' + Stem + ' ', KIND_FIRST) > 0 then Form := Form + ' <kind>';
-  case Kind of
-    FORM_SLOT: Form := Form + ' <slot>';
-    FORM_ROW: Form := Form + ' <row of your last list>';
-    else Form := Form + ' <position in the ZitroStats ranking>';
-  end;
   if Pos(' ' + Stem + ' ', KIND_FIRST) > 0 then
   begin
     { the kind letter stays in front }
@@ -1001,7 +1153,10 @@ begin
       if OnlineHere[N] then Acc := OnlineProfile[N] else Acc := -2;
     finally LeaveCriticalSection(OnlineCS); end;
     if Acc = -2 then
-      Why := 'Nobody plays on slot ' + IntToStr(N) + ' (' + CMD_PREFIX + 'online lists the slots).'
+    begin
+      Why := 'Nobody plays on slot ' + IntToStr(N) + '.';
+      if SeesSlots then Why := Why + ' ' + Sign + 'online lists the slots.';
+    end
     else if Acc < 0 then
       Why := 'The account of the player on slot ' + IntToStr(N) + ' is not ready yet.'
     else
@@ -1236,9 +1391,11 @@ end;
 { "@3" among the words: the account in row 3 of the last list this slot got. On a worker - the
   list is copied under the slot's lock. }
 function RowTargets(Slot: Integer; var P: string; var Why: string): Boolean;
+const
+  ROW_LISTS: array[0..2] of string = ('search', 'lastvisits', 'lastvisitors');
 var
   W: TStringList;
-  i, Row: Integer;
+  i, k, Row: Integer;
   Snap: TSearchResult;
   Taken: Boolean;
 begin
@@ -1262,8 +1419,16 @@ begin
       if (Snap.PlayerID <> Slot) or (Row > Snap.ResultCount) or (Row > Length(Snap.Results)) then
       begin
         if (Snap.PlayerID <> Slot) or (Snap.ResultCount = 0) then
-          Why := 'You have no list to pick a row from: ask for one first (' + CMD_PREFIX +
-                 'af_search, ' + CMD_PREFIX + 'lastvisits ...).'
+        begin
+          Why := 'You have no list to pick a row from.';
+          for k := 0 to High(ROW_LISTS) do
+            if MayUse(Slot, ROW_LISTS[k]) then
+            begin
+              Why := 'You have no list to pick a row from: ask for one first, for example with ' + PrefixFor(Slot) +
+                TypedName(ROW_LISTS[k]) + '.';
+              Break;
+            end;
+        end
         else
           Why := 'Your last list has ' + IntToStr(Snap.ResultCount) + ' rows, not ' + IntToStr(Row) + '.';
         Result := False;

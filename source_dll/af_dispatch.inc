@@ -7,8 +7,8 @@
 { ---------------- the help ---------------- }
 
 { Every command the one who asks may use, in the form they type it: a player sees what the
-  [PlayerCommands] reach of the server gives them, with !, an admin sees that and the admin
-  commands, with /. The pages of a list are said once, under their own heading. }
+  [PlayerCommands] reach of the server gives them, with the sign of the players (SignOf), an admin
+  sees that and the admin commands, with /. The pages of a list are said once, under their own heading. }
 procedure ViewHelp(Slot: Integer; IsAdmin: Boolean);
 const
   { three columns of 33 in every section, so they stand under each other all the way down }
@@ -16,10 +16,11 @@ const
   HELP_COLW = 33;
 var
   L: TStringList;
-  P: string;
+  P, Own: string;
   CanName: Boolean;
 begin
-  if IsAdmin then P := CMD_PREFIX else P := '!';
+  P := PrefixFor(Slot);
+  Own := SignOf(False, False);
   { a player who may ask about somebody else, and so needs the forms of naming one }
   CanName := IsAdmin or (Settings.CmdVisits > 1) or (Settings.CmdStatus > 1) or
     (Settings.CmdNames > 1) or (Settings.CmdStopSteam > 1) or (Settings.CmdSearch > 1) or
@@ -29,56 +30,56 @@ begin
     SayHeader(Slot, 'AntiFake Extended ' + AF_VERSION + ' - commands');
 
     SaySection(Slot, 'Your account');
-    if Settings.CmdStatus > 0 then L.Add('!mystatus');
-    if Settings.CmdNames > 0 then L.Add('!mynames [sort]');
-    if Settings.CmdVisits > 0 then L.Add('!visits [range]');
-    if Settings.CmdVisits > 0 then L.Add('!uniquevisits [range]');
-    if Settings.CmdVisits > 0 then L.Add('!locations [range]');
-    if Settings.CmdStopSteam > 0 then L.Add('!steam');
+    if Settings.CmdStatus > 0 then L.Add(Own + 'mystatus');
+    if Settings.CmdNames > 0 then L.Add(Own + 'mynames [sort]');
+    if Settings.CmdVisits > 0 then L.Add(Own + 'visits [range]');
+    if Settings.CmdVisits > 0 then L.Add(Own + 'uniquevisits [range]');
+    if Settings.CmdVisits > 0 then L.Add(Own + 'locations [range]');
+    if Settings.CmdStopSteam > 0 then L.Add(Own + 'steam');
     { 2.3.0 }
-    if Settings.CmdVisits > 0 then L.Add('!af_days [7d|30d]');
-    if Settings.CmdStatus > 0 then L.Add('!af_balance');
+    if Settings.CmdVisits > 0 then L.Add(Own + 'af_days [7d|30d]');
+    if Settings.CmdStatus > 0 then L.Add(Own + 'af_balance');
     { the places come from the geo lookups, as for the admins below }
-    if (Settings.CmdLocate > 0) and Settings.GeoEnabled then L.Add('!locate');
+    if (Settings.CmdLocate > 0) and Settings.GeoEnabled then L.Add(Own + 'locate');
     if L.Count = 0 then L.Add('(nothing - the admin turned the ! commands off)');
     SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_MAIN);
 
     { the pages used to be listed here with ! and again below with / }
-    if Settings.CmdVisitStats > 0 then L.Add('!visitstats [range]');
-    if Settings.CmdVisitsOf > 1 then L.Add('!visitsof c* [range]');
-    if Settings.CmdVisits > 1 then L.Add('!lastvisits [range]');
+    if Settings.CmdVisitStats > 0 then L.Add(Own + 'visitstats [range]');
+    if Settings.CmdVisitsOf > 1 then L.Add(Own + 'visitsof c* [range]');
+    if Settings.CmdVisits > 1 then L.Add(Own + 'lastvisits [range]');
     { who came, when and for how long, without addresses: PlayerLastVisitors }
-    if Settings.CmdLastVisitors > 1 then L.Add('!lastvisitors [range]');
-    if Settings.CmdProfiles > 1 then L.Add('!online');
-    if Settings.CmdProfiles > 1 then L.Add('!listprofiles [sort] [asc|desc]');
-    if Settings.CmdHelp > 0 then L.Add('!antifake');
+    if Settings.CmdLastVisitors > 1 then L.Add(Own + 'lastvisitors [range]');
+    if Settings.CmdProfiles > 1 then L.Add(Own + 'online');
+    if Settings.CmdProfiles > 1 then L.Add(Own + 'listprofiles [sort] [asc|desc]');
+    if Settings.CmdHelp > 0 then L.Add(Own + 'antifake');
     if L.Count > 0 then
     begin
       SaySection(Slot, 'The server');
       SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_MAIN);
     end;
 
-    if Settings.CmdVisits > 1 then L.Add('!visits p*');
-    if Settings.CmdVisits > 1 then L.Add('!visitsp r*');
-    if Settings.CmdVisits > 1 then L.Add('!visitsid s*');
-    if Settings.CmdVisits > 1 then L.Add('!visitsi n*');
-    if Settings.CmdVisits > 1 then L.Add('!uniquevisits p*');
-    if Settings.CmdVisits > 1 then L.Add('!locations p*');
-    if Settings.CmdStatus > 1 then L.Add('!statusa p*');
-    if Settings.CmdNames > 1 then L.Add('!privacy k* p*');
-    if Settings.CmdNames > 1 then L.Add('!privacyall k* p*');
-    if Settings.CmdStopSteam > 1 then L.Add('!steam p*');
-    if (Settings.CmdLocate > 1) and Settings.GeoEnabled then L.Add('!locate p*');
-    if (Settings.CmdLocate > 1) and Settings.GeoEnabled then L.Add('!locateall');
+    if Settings.CmdVisits > 1 then L.Add(Own + 'visits p*');
+    if Settings.CmdVisits > 1 then L.Add(Own + 'visitsp r*');
+    if Settings.CmdVisits > 1 then L.Add(Own + 'visitsid s*');
+    if Settings.CmdVisits > 1 then L.Add(Own + 'visitsi n*');
+    if Settings.CmdVisits > 1 then L.Add(Own + 'uniquevisits p*');
+    if Settings.CmdVisits > 1 then L.Add(Own + 'locations p*');
+    if Settings.CmdStatus > 1 then L.Add(Own + 'statusa p*');
+    if Settings.CmdNames > 1 then L.Add(Own + 'privacy k* p*');
+    if Settings.CmdNames > 1 then L.Add(Own + 'privacyall k* p*');
+    if Settings.CmdStopSteam > 1 then L.Add(Own + 'steam p*');
+    if (Settings.CmdLocate > 1) and Settings.GeoEnabled then L.Add(Own + 'locate p*');
+    if (Settings.CmdLocate > 1) and Settings.GeoEnabled then L.Add(Own + 'locateall');
     { everything PlayerSearch opens, not only two of them }
-    if Settings.CmdSearch > 1 then L.Add('!af_search t*');
-    if Settings.CmdSearch > 1 then L.Add('!searchall t*');
-    if Settings.CmdSearch > 1 then L.Add('!smartsearch t*');
-    if Settings.CmdSearch > 1 then L.Add('!checkp k* p*');
-    if Settings.CmdSearch > 1 then L.Add('!checkd k* v*');
-    if (Settings.CmdSearch > 1) and Settings.GeoEnabled then L.Add('!geosearch t*');
-    if (Settings.CmdSearch > 1) and Settings.GeoEnabled then L.Add('!showlocate k* p*');
-    if Settings.CmdMulti > 1 then L.Add('!multi p*');
+    if Settings.CmdSearch > 1 then L.Add(Own + 'af_search t*');
+    if Settings.CmdSearch > 1 then L.Add(Own + 'searchall t*');
+    if Settings.CmdSearch > 1 then L.Add(Own + 'smartsearch t*');
+    if Settings.CmdSearch > 1 then L.Add(Own + 'checkp k* p*');
+    if Settings.CmdSearch > 1 then L.Add(Own + 'checkd k* v*');
+    if (Settings.CmdSearch > 1) and Settings.GeoEnabled then L.Add(Own + 'geosearch t*');
+    if (Settings.CmdSearch > 1) and Settings.GeoEnabled then L.Add(Own + 'showlocate k* p*');
+    if Settings.CmdMulti > 1 then L.Add(Own + 'multi p*');
     if L.Count > 0 then
     begin
       SaySection(Slot, 'About other players');
@@ -169,13 +170,15 @@ begin
       { #1 is an account number, so a player named "#1" (or "all", "top") is written in quotes }
       Say(Slot, CLR_DATA, 'a name in double quotes is always a name: "#1" is the player named #1, #1 the account');
       Say(Slot, CLR_DATA, 'instead of p: <command>p r*  <command>id s*  <command>i n*   e.g. ' + P + 'visitsi 1');
-      Say(Slot, CLR_DATA, 'r = row of your last list  s = slot (' + P + 'online)  n = position in ZitroStats !top');
+      if MayUse(Slot, 'online') then
+        Say(Slot, CLR_DATA, 'r = row of your last list  s = slot (' + P + 'online)  n = position in ZitroStats !top')
+      else
+        Say(Slot, CLR_DATA, 'r = row of your last list  s = slot  n = position in ZitroStats !top');
     end;
     if IsAdmin or (Settings.CmdNames > 1) or (Settings.CmdSearch > 1) or (Settings.CmdVisitsOf > 1) then
       Say(Slot, CLR_DATA, 'k = kind: n (name), s (steam), h (hwid), i (ip)   c = country or ISO code   v = a value   t = text');
-    { the example range is the last three weeks, so it never looks out of date }
-    Say(Slot, CLR_DATA, 'range = 7d, 30d, all or ' + FormatDateTime('yyyy-mm-dd', Date - 20) + '..' +
-      FormatDateTime('yyyy-mm-dd', Date) + '   sort = id, count, time, latest, first');
+    Say(Slot, CLR_DATA, RangeLegend);
+    Say(Slot, CLR_DATA, 'sort = ' + SORT_WORDS + ' (turned round: id-, count+, time+, latest+, first-)');
     if IsAdmin or (Settings.CmdProfiles > 1) then
       Say(Slot, CLR_DATA, 'listprofiles sort = ' + LIST_SORT_WORDS + ' (desc if alone)');
     { byname was offered here, and nothing lists the visits by name }
@@ -264,7 +267,8 @@ begin
     Say(Slot, CLR_MAIN, Pad('Created', 9, 0) + ': unknown');
   { AF-22: "none" only when Steam said so in its last answer about them }
   if Unsure and (Vac = 0) and (GameB = 0) and (Comm = 0) and (Trade = 0) then
-    Say(Slot, CLR_WARN, Pad('Bans', 9, 0) + ': not known - Steam has not answered about them yet; asked again within the hour')
+    Say(Slot, CLR_WARN, Pad('Bans', 9, 0) + ': not known yet; asked again at the next join or ' + PrefixFor(Slot) +
+        'steam, an hour from now at the earliest')
   else if (Vac = 0) and (GameB = 0) and (Comm = 0) and (Trade = 0) then
     Say(Slot, CLR_DATA, Pad('Bans', 9, 0) + ': none')
   else
@@ -342,9 +346,10 @@ begin
           Pad(IntToStr(Score) + ' (' + IntToStr(Sig) + ')', 8, 1) + ' | ' +
           Pad(LinkText(Bits), 22, 0) + ' | ' + VerdictText(V));
     end;
+    Say(Slot, CLR_DATA, ScoreLegend);
     { /multiset is for admins: a player with PlayerMulti = all is not sent to it }
     if ViewerAdmin[Slot] then
-      Say(Slot, CLR_DATA, 'Say what a pair is: ' + CMD_PREFIX + 'multiset ' + IntToStr(Idx) +
+      Say(Slot, CLR_DATA, 'Say what a pair is: ' + CMD_PREFIX + 'multiset #' + IntToStr(Idx) +
           ' <id> same|family|ignore|clear');
     SayForeign(Slot, ForeignRows, ForeignWhy);
   finally Links.Free; end;
@@ -426,7 +431,7 @@ begin
       Acc := ResolveProfileFor(Slot, Who);
       if Acc < 0 then
       begin
-        Say(Slot, CLR_WARN, 'No account found for: ' + ShownText(Trim(Who)));
+        SayNoAccount(Slot, Who);
         Exit;
       end;
     end
@@ -472,33 +477,9 @@ end;
 
 { ---------------- the database ---------------- }
 
-{ a long line of /storage over several: the words go on under the text, not under the label }
-procedure SayLabelled(Slot, Color: Integer; const Lab, Text: string);
-var
-  Rest, Line, Head: string;
-  Room, Cut: Integer;
-begin
-  Head := Pad(Lab, 10, 0) + ': ';
-  Room := VIEW_WIDTH - Length(Head);
-  Rest := Text;
-  repeat
-    if Length(Rest) <= Room then
-    begin
-      Line := Rest;
-      Rest := '';
-    end
-    else
-    begin
-      Cut := Room + 1;
-      while (Cut > 1) and (Rest[Cut] <> ' ') do Dec(Cut);
-      if Cut <= 1 then Cut := Room + 1;
-      Line := Copy(Rest, 1, Cut - 1);
-      Rest := TrimLeft(Copy(Rest, Cut, MaxInt));
-    end;
-    Say(Slot, Color, Head + Line);
-    Head := StringOfChar(' ', Length(Head));
-  until Rest = '';
-end;
+const
+  { the width of the labels of /storage }
+  STORAGE_LABEL = 10;
 
 { 2.2.0, Engine = mysql: the website and the limits in effect (af_web.inc) }
 procedure SayWebState(Slot: Integer);
@@ -522,131 +503,58 @@ begin
       else
         Color := CLR_MAIN;
       end;
-      SayLabelled(Slot, Color, Copy(Line, p + 1, q - p - 1), Copy(Line, q + 1, MaxInt));
+      SayLabelled(Slot, Color, Copy(Line, p + 1, q - p - 1), STORAGE_LABEL, Copy(Line, q + 1, MaxInt));
     end;
   finally L.Free; end;
 end;
 
 { ---------------- 2.3.0: one command explained, the own days and time, the limits, the ties of a pair ---------------- }
 
-{ (CMD-AF-05) one command explained, as far as the one who asks may use it: an admin sees the / forms, a player the ! forms
-  of the reach the settings give (about themselves only: no names); a command of the admins or out of the reach is not told }
+{ One command explained (COMMAND_HELP), as far as the one who asks may use it: a player whose reach is "self" gets no
+  names and no forms, and a command of the admins or out of the reach is not told. }
 procedure ViewCommandHelp(Slot: Integer; IsAdmin: Boolean; const Asked: string);
 var
-  C, P, Use, What, Ranges: string;
-  Scope: Integer;
+  C, Stem, Inner, P, Args: string;
+  Scope, Form: Integer;
   Full: Boolean;
+  Row: TCommandHelp;
 begin
+  P := PrefixFor(Slot);
   C := LowerCase(Trim(Asked));
   if Pos(' ', C) > 0 then C := Copy(C, 1, Pos(' ', C) - 1);
   while (C <> '') and ((C[1] = '!') or (C[1] = '/')) do Delete(C, 1, 1);
-  if IsAdmin then P := CMD_PREFIX else P := '!';
-  if not IsKnownCommand(C) then
+  Form := FormOf(C, Stem);
+  if not IsKnownCommand(Stem) then
   begin
     Say(Slot, CLR_WARN, 'No AntiFake command ' + C + '. ' + P + 'af_help lists them.');
     Exit;
   end;
-  C := InternalName(C);
-  Scope := ScopeOfCommand(C);
-  if not IsAdmin and ((Scope = 0) or (NeedsFullScope(C) and (Scope < 2))) then
+  Inner := InternalName(Stem);
+  Scope := ScopeOfCommand(Inner);
+  Full := IsAdmin or (Scope >= 2);
+  if not Full and ((Scope = 0) or NeedsFullScope(Inner) or (Form <> FORM_NONE)) then
   begin
     Say(Slot, CLR_WARN, 'No help for ' + C + ' here. ' + P + 'af_help lists yours.');
     Exit;
   end;
-  Full := IsAdmin or (Scope >= 2);
-  Use := P + C;
-  What := '';
-  Ranges := '';
-  if (C = 'visits') or (C = 'uniquevisits') or (C = 'uvisits') or (C = 'locations') then
-  begin
-    if Full then Use := Use + ' [p] [range]' else Use := Use + ' [range]';
-    if C = 'visits' then What := 'the visits kept: when, how long'
-    else if C = 'locations' then What := 'the places of the visits kept'
-    else What := 'the visits kept, one line per address';
-    if not Full then What := 'your own ' + Copy(What, 5, MaxInt);
-    Ranges := '7d, 30d, all, a..b';
-  end
-  else if (C = 'mystatus') or (C = 'status') or (C = 'statusa') then
-  begin
-    if (C <> 'mystatus') and Full then Use := Use + ' p';
-    What := 'the account: names, time, first and last visit';
-  end
-  else if (C = 'mynames') or (C = 'privacy') or (C = 'privacyall') then
-  begin
-    if C = 'mynames' then Use := Use + ' [sort]' else Use := Use + ' p';
-    What := 'the names used, with the times';
-  end
-  else if (C = 'steam') or (C = 'mysteam') then
-  begin
-    if (C = 'steam') and Full then Use := Use + ' [p]';
-    What := 'what Steam says: name, country, bans';
-  end
-  else if C = 'af_days' then
-  begin
-    Use := Use + ' [7d|30d]';
-    What := 'on how many days you began a visit';
-    Ranges := '7d, 30d';
-  end
-  else if C = 'af_balance' then
-    What := 'your time: playing and spectating'
-  else if (C = 'visitstats') or (C = 'visitmetrics') then
-  begin
-    Use := Use + ' [range]';
-    What := 'the visits of the server in sums';
-    Ranges := '7d, 30d, all, a..b';
-    if IsAdmin then What := What + '; coverage: what they miss';
-  end
-  else if (C = 'lastvisits') or (C = 'lastvisitors') then
-  begin
-    Use := Use + ' [range]';
-    What := 'who came last, newest first';
-    Ranges := '7d, 30d, all, a..b';
-  end
-  else if (C = 'locate') or (C = 'locateall') then
-    What := 'where a player plays from (country, region)'
-  else if (C = 'online') or (C = 'listonline') or (C = 'showid') or (C = 'showprofileid') then
-    What := 'the players here with their account numbers'
-  else if (C = 'listprofiles') or (C = 'listprofilesonline') then
-  begin
-    Use := Use + ' [sort] [asc|desc]';
-    What := 'every account, sorted';
-  end
-  else if (C = 'search') or (C = 'searchall') then
-  begin
-    Use := Use + ' t*';
-    What := 'accounts by a name (searchall: every name ever used)';
-  end
-  else if (C = 'multi') or (C = 'multiaccounts') then
-  begin
-    Use := Use + ' [p|strong|top|stats]';
-    What := 'accounts that look like one person';
-  end
-  else if C = 'af_pair' then
-  begin
-    Use := Use + ' a* b*';
-    What := 'why two accounts look tied: points and signals';
-  end
-  else if C = 'storage' then
-  begin
-    Use := Use + ' [save|backups|retention|preview visits]';
-    What := 'the database file, the copies, the limits';
-  end
-  else if C = 'steamstatus' then
-  begin
-    Use := Use + ' [freshness]';
-    What := 'the Steam queue; freshness: how old the data is';
-  end
-  else if (C = 'help') or (C = 'antifake') then
-  begin
-    Use := P + 'af_help [command]';
-    What := 'the commands, or one of them explained';
-  end
-  else
-    What := 'see ' + P + 'af_help';
-  if Ranges <> '' then
-    Say(Slot, CLR_MAIN, Use + ' | ' + What + ' | range ' + Ranges)
-  else
-    Say(Slot, CLR_MAIN, Use + ' | ' + What);
+  Row := COMMAND_HELP[HelpRow(Inner)];
+  if Full then Args := FormArgs(Stem, Form) else Args := Row.OwnArgs;
+  if not Full and (Row.OwnWhat <> '') then Row.What := Row.OwnWhat;
+  if IsAdmin and (Pos('visitstats', Row.Names) > 0) then Row.What := Row.What + '; coverage: what they miss';
+
+  Say(Slot, CLR_MAIN, TrimRight(P + C + ' ' + Args) + ' | ' + Row.What);
+  if Pos(RANGE_ARG, Args) > 0 then Say(Slot, CLR_DATA, RangeLegend);
+  if Pos(KIND_ARG, Args) > 0 then
+    Say(Slot, CLR_DATA, 'n = name, s = Steam id, h = computer (HWID), i = address (IP)');
+  if Inner = 'listprofiles' then Say(Slot, CLR_DATA, 'sort = ' + LIST_SORT_WORDS)
+  else if Pos('sort', Args) > 0 then Say(Slot, CLR_DATA, 'sort = ' + SORT_WORDS);
+  if (Inner = 'multi') or (Inner = 'multiaccounts') then Say(Slot, CLR_DATA, ScoreLegend)
+  else if (Inner = 'lastvisitors') and IsAdmin then Say(Slot, CLR_DATA, FLAGS_LEGEND)
+  else if Pos(' ' + Inner + ' ', ' visits uniquevisits uvisits locations lastvisits ') > 0 then
+    Say(Slot, CLR_DATA, VISITS_LEGEND);
+  if Full and (Form = FORM_NONE) and (Pos(' ' + Stem + ' ', TARGET_STEMS) > 0) then
+    Say(Slot, CLR_DATA, 'instead of the name: ' + P + C + 'p <row of your list>, ' + P + C + 'id <slot>, ' +
+      P + C + 'i <ranking place>');
 end;
 
 { (CMD-AF-01) on how many days of the last 7 (30) the player began a visit, by the visits kept; no dates and no names. The
@@ -665,16 +573,17 @@ begin
   if LowerCase(Trim(Params)) = '30d' then Days := 30
   else if (Trim(Params) <> '') and (LowerCase(Trim(Params)) <> '7d') then
   begin
-    Say(Slot, CLR_WARN, 'Usage: !af_days [7d|30d]');
+    SayUsage(Slot, 'af_days');
     Exit;
   end;
   Idx := OnlineProfileOf(Slot);
   if Idx < 0 then
   begin
-    Say(Slot, CLR_WARN, 'You have no account here yet.');
+    Say(Slot, CLR_WARN, NotReadyText(Slot));
     Exit;
   end;
-  Since := Now - Days;
+  { whole days, today is the last of them }
+  Since := Date - (Days - 1);
   n := 0;
   Kept := 0;
   Oldest := 0;
@@ -716,7 +625,7 @@ begin
   Idx := OnlineProfileOf(Slot);
   if Idx < 0 then
   begin
-    Say(Slot, CLR_WARN, 'You have no account here yet.');
+    Say(Slot, CLR_WARN, NotReadyText(Slot));
     Exit;
   end;
   LockProfiles;
@@ -737,13 +646,28 @@ begin
   Say(Slot, CLR_MAIN, Format('Recorded %s | playing %d%% | spectating %d%%', [SecondsText(Total), Share, 100 - Share]));
 end;
 
+{ The summaries read LOCK_PART accounts in one hold of the lock, so a join waits for one part at
+  most. First to Last are the accounts of this part, Next is where the one after it begins; False when
+  there are no more. The caller holds ProfilesCritSec. }
+const
+  LOCK_PART = 256;
+
+function NextPart(var Next: Integer; out First, Last: Integer): Boolean;
+begin
+  First := Next;
+  Last := Min(Next + LOCK_PART, ProfileCount) - 1;
+  Next := Last + 1;
+  Result := First <= Last;
+end;
+
 { (CMD-AF-07) what the visits of the last 7 (30) days miss: no country (empty or ??) and no server mark; the two may
   overlap. Sums only }
 procedure ViewVisitCoverage(Slot: Integer; const Params: string);
 var
-  i, k, Days, Total, NoCountry, NoServer: Integer;
+  i, k, Days, Total, NoCountry, NoServer, Next, First, Last: Integer;
   Since: Double;
   CC: string;
+  More: Boolean;
 begin
   Days := 7;
   if LowerCase(Trim(Params)) = '30d' then Days := 30
@@ -756,18 +680,22 @@ begin
   Total := 0;
   NoCountry := 0;
   NoServer := 0;
-  LockProfiles;
-  try
-    for i := 0 to ProfileCount - 1 do
-      for k := 0 to High(Profiles[i].Visits) do
-        if Profiles[i].Visits[k].Started >= Since then
-        begin
-          Inc(Total);
-          CC := Trim(string(Profiles[i].Visits[k].CountryCode));
-          if (CC = '') or (CC = '??') then Inc(NoCountry);
-          if Profiles[i].Visits[k].Servers = 0 then Inc(NoServer);
-        end;
-  finally UnlockProfiles; end;
+  Next := 0;
+  repeat
+    LockProfiles;
+    try
+      More := NextPart(Next, First, Last);
+      for i := First to Last do
+        for k := 0 to High(Profiles[i].Visits) do
+          if Profiles[i].Visits[k].Started >= Since then
+          begin
+            Inc(Total);
+            CC := Trim(string(Profiles[i].Visits[k].CountryCode));
+            if (CC = '') or (CC = '??') then Inc(NoCountry);
+            if Profiles[i].Visits[k].Servers = 0 then Inc(NoServer);
+          end;
+    finally UnlockProfiles; end;
+  until not More;
   if Total = 0 then
   begin
     Say(Slot, CLR_INFO, Format('%d days | no visits kept', [Days]));
@@ -799,7 +727,8 @@ begin
     HOLD_NONE: State := 'cutting works';
     HOLD_NOT_READ: State := 'cutting waits: the other servers are not read yet';
     HOLD_PEER: State := 'cutting waits: server ' + IntToStr(RetHoldServer) + ' published no limits';
-    HOLD_BAD_SETTING: State := 'cutting waits: a wrong value of ' + RetBadText(Settings);
+    HOLD_BAD_SETTING: State := 'cutting waits: no valid value for ' + RetBadText(Settings);
+    HOLD_SETUP: State := 'cutting waits: ' + Settings.Setup;
   else
     State := 'cutting waits';
   end;
@@ -813,9 +742,9 @@ end;
   (VisitKeepDays), then the count left (VisitKeepCount); nothing is changed. Sums only }
 procedure ViewVisitPreview(Slot: Integer);
 var
-  i, k, Days, Keep, Accounts, ByAge, ByCount, Left: Integer;
+  i, k, Days, Keep, Accounts, ByAge, ByCount, Left, Next, First, Last: Integer;
   Limit: Double;
-  Hit: Boolean;
+  Hit, More: Boolean;
 begin
   Days := RetEffective(RET_VISIT_DAYS);
   Keep := RetEffective(RET_VISIT_COUNT);
@@ -824,28 +753,32 @@ begin
   Accounts := 0;
   ByAge := 0;
   ByCount := 0;
-  LockProfiles;
-  try
-    for i := 0 to ProfileCount - 1 do
-    begin
-      Left := 0;
-      Hit := False;
-      for k := 0 to High(Profiles[i].Visits) do
-        if (Days > 0) and (Profiles[i].Visits[k].Started < Limit) then
-        begin
-          Inc(ByAge);
-          Hit := True;
-        end
-        else
-          Inc(Left);
-      if Left > Keep then
+  Next := 0;
+  repeat
+    LockProfiles;
+    try
+      More := NextPart(Next, First, Last);
+      for i := First to Last do
       begin
-        Inc(ByCount, Left - Keep);
-        Hit := True;
+        Left := 0;
+        Hit := False;
+        for k := 0 to High(Profiles[i].Visits) do
+          if (Days > 0) and (Profiles[i].Visits[k].Started < Limit) then
+          begin
+            Inc(ByAge);
+            Hit := True;
+          end
+          else
+            Inc(Left);
+        if Left > Keep then
+        begin
+          Inc(ByCount, Left - Keep);
+          Hit := True;
+        end;
+        if Hit then Inc(Accounts);
       end;
-      if Hit then Inc(Accounts);
-    end;
-  finally UnlockProfiles; end;
+    finally UnlockProfiles; end;
+  until not More;
   Say(Slot, CLR_MAIN, Format('Preview | %d accounts | %d visits by age | %d more by the count | nothing changed',
     [Accounts, ByAge, ByCount]));
   Say(Slot, CLR_DATA, 'An estimate of now, by the limits in effect: ' + RetValueText(Days) + ' days, ' + IntToStr(Keep) +
@@ -864,6 +797,17 @@ var
   Links: TStringList;
 const
   SIGNALS: array[0..3] of Integer = (LINK_COMPUTER, LINK_STEAM, LINK_ADDRESS, LINK_NETWORK);
+
+  { digits alone are the number of an account here; a nick of digits goes in double quotes }
+  function Side(const Named: string): Integer;
+  var
+    Acc: Integer;
+    Typed: Boolean;
+  begin
+    if IsAccountForm('#' + Named, Acc, Typed) then Result := ResolveProfileFor(Slot, FORM_MARK + '#' + Named)
+    else Result := ResolveProfileFor(Slot, Named);
+  end;
+
 begin
   W := TStringList.Create;
   try
@@ -873,8 +817,8 @@ begin
       Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'af_pair <#a> <#b>');
       Exit;
     end;
-    A := ResolveProfileFor(Slot, W[0]);
-    B := ResolveProfileFor(Slot, W[1]);
+    A := Side(W[0]);
+    B := Side(W[1]);
   finally W.Free; end;
   if (A < 0) or (B < 0) then
   begin
@@ -926,35 +870,40 @@ end;
   used now, missing. Sums only }
 procedure ViewSteamFreshness(Slot: Integer);
 var
-  i, Kept, Fresh, Stale, Other, Missing: Integer;
+  i, Kept, Fresh, Stale, Other, Missing, Next, First, Last: Integer;
   Act, Id: string;
   Age: Double;
+  More: Boolean;
 begin
   Kept := 0;
   Fresh := 0;
   Stale := 0;
   Other := 0;
   Missing := 0;
-  LockProfiles;
-  try
-    for i := 0 to ProfileCount - 1 do
-    begin
-      Act := SteamToId64(GetProfileActiveSteam(i));
-      if Act = '' then Continue;
-      Id := Trim(string(Profiles[i].Steam.SteamId));
-      if (Id = '') or (Profiles[i].Steam.Fetched <= 0) then
+  Next := 0;
+  repeat
+    LockProfiles;
+    try
+      More := NextPart(Next, First, Last);
+      for i := First to Last do
       begin
-        Inc(Missing);
-        Continue;
+        Act := SteamToId64(GetProfileActiveSteam(i));
+        if Act = '' then Continue;
+        Id := Trim(string(Profiles[i].Steam.SteamId));
+        if (Id = '') or (Profiles[i].Steam.Fetched <= 0) then
+        begin
+          Inc(Missing);
+          Continue;
+        end;
+        Inc(Kept);
+        Age := Now - Profiles[i].Steam.Fetched;
+        if Id <> Act then Inc(Other)
+        else if (Age < Settings.SteamRefreshDays) and (((Profiles[i].Steam.Filler and STEAM_BANS_UNSURE) = 0) or
+          (Age < STEAM_BANS_RETRY)) then Inc(Fresh)
+        else Inc(Stale);
       end;
-      Inc(Kept);
-      Age := Now - Profiles[i].Steam.Fetched;
-      if Id <> Act then Inc(Other)
-      else if (Age < Settings.SteamRefreshDays) and (((Profiles[i].Steam.Filler and STEAM_BANS_UNSURE) = 0) or
-        (Age < STEAM_BANS_RETRY)) then Inc(Fresh)
-      else Inc(Stale);
-    end;
-  finally UnlockProfiles; end;
+    finally UnlockProfiles; end;
+  until not More;
   Say(Slot, CLR_MAIN, Format('Steam data: kept %d | fresh %d | to ask again %d | of another Steam account %d | missing %d | period %d days',
     [Kept, Fresh, Stale, Other, Missing, Settings.SteamRefreshDays]));
   if Settings.SteamKey = '' then
@@ -984,7 +933,7 @@ begin
     finally Files.Free; end;
     Exit;
   end;
-  if Copy(What, 1, 8) = 'restore ' then
+  if (What = 'restore') or (Copy(What, 1, 8) = 'restore ') then
   begin
     { a name in double quotes is the name without them }
     Name := UnquotedText(Copy(What, 9, Length(What)));
@@ -1032,26 +981,27 @@ begin
       Say(Slot, CLR_WARN, Name);
     Exit;
   end;
+  if What <> '' then Say(Slot, CLR_WARN, 'Not a /storage word: ' + What);
   SayHeader(Slot, 'Storage');
-  Say(Slot, CLR_MAIN, Pad('File', 10, 0) + ': ' + CurrentDbPath);
-  Say(Slot, CLR_MAIN, Pad('Journal', 10, 0) + ': ' + JournalStatusText);
-  Say(Slot, CLR_MAIN, Pad('MySQL', 10, 0) + ': ' + MysqlStatusText);
+  SayLabelled(Slot, CLR_MAIN, 'File', STORAGE_LABEL, CurrentDbPath);
+  SayLabelled(Slot, CLR_MAIN, 'Journal', STORAGE_LABEL, JournalStatusText);
+  SayLabelled(Slot, CLR_MAIN, 'MySQL', STORAGE_LABEL, MysqlStatusText);
   if Settings.MysqlEngine = ENGINE_MYSQL then SayWebState(Slot);
   { BackupHours = 0 means no copies at all, not "every 0 h" }
   if Settings.BackupHours > 0 then
-    Say(Slot, CLR_MAIN, Pad('Full write', 10, 0) + ': every ' + IntToStr(Settings.SaveMinutes) +
-        ' minutes, copies every ' + IntToStr(Settings.BackupHours) + ' h (keeping ' +
-        IntToStr(Settings.BackupKeep) + ')')
+    SayLabelled(Slot, CLR_MAIN, 'Full write', STORAGE_LABEL, 'every ' + IntToStr(Settings.SaveMinutes) +
+      ' minutes, copies every ' + IntToStr(Settings.BackupHours) + ' h (keeping ' + IntToStr(Settings.BackupKeep) + ')')
   else
-    Say(Slot, CLR_MAIN, Pad('Full write', 10, 0) + ': every ' + IntToStr(Settings.SaveMinutes) +
-        ' minutes, no copies (BackupHours = 0)');
-  { a copy put back with /storage restore stops the writes the same way, and was reported as a
-    database that could not be read }
-  if LoadError then
-    Say(Slot, CLR_ERROR, Pad('State', 10, 0) + ': nothing is written until the next start - the ' +
-        'database could not be read, or a copy was put back')
+    SayLabelled(Slot, CLR_MAIN, 'Full write', STORAGE_LABEL, 'every ' + IntToStr(Settings.SaveMinutes) +
+      ' minutes, no copies (BackupHours = 0)');
+  if LoadFailed then
+    SayLabelled(Slot, CLR_ERROR, 'State', STORAGE_LABEL, 'the database could not be read (' + LoadNote +
+      '): nobody gets an account and nothing is written until the next start')
+  else if LoadError then
+    SayLabelled(Slot, CLR_ERROR, 'State', STORAGE_LABEL, 'a copy was put back: nothing is written until the next start, ' +
+      'which reads it')
   else
-    Say(Slot, CLR_DATA, Pad('State', 10, 0) + ': fine');
+    SayLabelled(Slot, CLR_DATA, 'State', STORAGE_LABEL, 'fine');
   { the copy for a website belongs to Engine = mirror }
   if Settings.MysqlEngine = ENGINE_MIRROR then
     Say(Slot, CLR_DATA, 'More: ' + CMD_PREFIX + 'storage save, backups, restore <name>, retention, preview visits, mirror')

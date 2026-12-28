@@ -28,6 +28,7 @@ type
   TCount = function: LongInt; cdecl;
   TNameOf = function(Index: LongInt): PChar; cdecl;
   TVisitCount = function(Index: LongInt): LongInt; cdecl;
+  TLogin = function(Name, Steam, Hwid, IP: PChar; IncLogin: Boolean): LongInt; cdecl;
   TReport = function: PChar; cdecl;
   TLoadIni = function(Path: PChar): Boolean; cdecl;
   TTick = procedure(Force: Boolean); cdecl;
@@ -49,6 +50,7 @@ var
   ProfileCount: TCount;
   ProfileName, ProfileSteam, SteamInfo: TNameOf;
   VisitCount: TVisitCount;
+  LoginPlayer: TLogin;
   MysqlStatus, LoadNote, NoticeLine: TReport;
   LoadIni: TLoadIni;
   MysqlTick: TTick;
@@ -60,6 +62,7 @@ var
   RenderRes: TSelect;
   Said: AnsiString;
   DbPath, IniPath, Aside: AnsiString;
+  Held: TFileStream;
   Names1, Steams1, Steam1: array of AnsiString;
   Visits1: array of LongInt;
   n, i, Visits, WithSteam, Kept: LongInt;
@@ -451,6 +454,7 @@ begin
   ProfileSteam := TNameOf(GetProcedureAddress(Lib, 'Get_Profile_Active_Steam'));
   SteamInfo := TNameOf(GetProcedureAddress(Lib, 'Get_Steam_Info'));
   VisitCount := TVisitCount(GetProcedureAddress(Lib, 'Get_Visit_Count'));
+  LoginPlayer := TLogin(GetProcedureAddress(Lib, 'Login_Player'));
   MysqlStatus := TReport(GetProcedureAddress(Lib, 'Get_Mysql_Status'));
   LoadNote := TReport(GetProcedureAddress(Lib, 'Get_Load_Note'));
   NoticeLine := TReport(GetProcedureAddress(Lib, 'Notice_Line'));
@@ -487,6 +491,11 @@ begin
   WaitLoad;
   n := ProfileCount();
   Check('the file is read', (not LoadFailed()) and (n > 0));
+  { an account that played under two names, now under the first again }
+  Said := StrPas(ProfileName(0));
+  Aside := StrPas(ProfileSteam(0));
+  LoginPlayer(PChar('Second Name'), PChar(Aside), PChar('HW-SECOND'), PChar('10.9.9.9'), True);
+  LoginPlayer(PChar(Said), PChar(Aside), PChar('HW-SECOND'), PChar('10.9.9.9'), True);
   SetVerdict(0, 1, 2, PChar('tester'));
   SetLength(Names1, n);
   SetLength(Steams1, n);
@@ -513,6 +522,11 @@ begin
       'AND column_name IN (''computer'', ''address'', ''visits'')') = '3');
   Check('every visit is in af_visits', StrToIntDef(Scalar('SELECT COUNT(*) FROM af_visits WHERE server_id = 4242'), -1) = Visits);
   Check('names, computers and addresses in af_other', StrToIntDef(Scalar('SELECT COUNT(*) FROM af_other WHERE server_id = 4242'), 0) >= n);
+  Check('the logins of an account are those of all its names',
+    (StrToIntDef(Scalar('SELECT COUNT(*) FROM (SELECT profile_id FROM af_other WHERE server_id = 4242 AND kind = 0 AND logins > 0 ' +
+      'GROUP BY profile_id HAVING COUNT(*) > 1) t'), 0) > 0) and
+    (Scalar('SELECT COUNT(*) FROM af_profiles p WHERE p.server_id = 4242 AND p.logins <> (SELECT COALESCE(SUM(o.logins), 0) ' +
+      'FROM af_other o WHERE o.server_id = 4242 AND o.profile_id = p.profile_id AND o.kind = 0)') = '0'));
   Check('what Steam says in af_steam', StrToIntDef(Scalar('SELECT COUNT(*) FROM af_steam WHERE server_id = 4242'), -1) = WithSteam);
   Check('the decision of an admin in af_links', Scalar('SELECT verdict FROM af_links WHERE server_id = 4242 AND a = 0 AND b = 1') = '2');
   Check('the places in af_geo', StrToIntDef(Scalar('SELECT COUNT(*) FROM af_geo WHERE server_id = 4242'), -1) >= 0);
@@ -602,6 +616,15 @@ begin
   { ---- 4. Engine = mirror, the file cannot be read: the copy saves the day, the file is put aside ---- }
   MysqlTick(True);
   Check('another copy is written', WaitMirror);
+  { a file another program holds is not a broken one: the copy does not take its place }
+  Held := TFileStream.Create(DbPath, fmOpenRead or fmShareExclusive);
+  try
+    StartLoad(PChar(DbPath));
+    WaitLoad;
+  finally Held.Free; end;
+  WriteLn('       ', StrPas(LoadNote()));
+  Check('a file that another program holds does not bring the copy in', LoadFailed() and
+    (Pos('could not be opened', StrPas(LoadNote())) > 0));
   Aside := DbPath + '.good';
   if FileExists(Aside) then DeleteFile(Aside);
   CopyFileTo(DbPath, Aside);

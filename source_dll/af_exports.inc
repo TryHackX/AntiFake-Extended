@@ -35,13 +35,19 @@ begin
     end;
     if not AfReadFileBytes(string(Path), Text, AF_SETTINGS_MAX_BYTES) then
     begin
-      Settings.Message := 'the settings file could not be read';
+      Settings.Setup := 'settings.ini cannot be read';
+      Settings.Message := Settings.Setup + ': the built-in values are used, nothing is cut, and a shared database gets ' +
+        'nothing from this run';
       Exit;
     end;
     LoadSettingsText(Text, Settings, Bad, Unknown);
     AfRememberSettingsFile(ExpandFileName(string(Path)), AfSettingsHash(Text), Bad + Unknown);
     Settings.Loaded := True;
     Settings.Message := Format('settings read (%d out of range, %d unknown)', [Bad, Unknown]);
+    if Settings.Setup <> '' then
+      Settings.Message := Settings.Message + '; ' + Settings.Setup + ': this run works on the file alone, nothing is ' +
+        'cut, and a shared database gets nothing from it';
+    if Settings.NotKeys <> '' then Settings.Message := Settings.Message + '; not a key: ' + Settings.NotKeys;
     { AF-01: the limits of keeping data that are empty or wrong, by name: nothing is cut until they are fixed }
     if Settings.RetBad <> [] then
       Settings.Message := Settings.Message + '; no valid value for ' + RetBadText(Settings) + ': trimming paused';
@@ -84,6 +90,7 @@ begin
     else if K = 'maxlistspersecond' then Result := Settings.MaxListsPerSecond
     else if K = 'publiccommands' then Result := Ord(Settings.PublicCommands)
     else if K = 'trace' then Result := Ord(Settings.Trace)
+    else if K = 'logkeepdays' then Result := Settings.LogKeepDays
     else if K = 'linespertick' then Result := Settings.LinesPerTick
     else if K = 'maxqueuedlines' then Result := Settings.MaxQueuedLines
     else if K = 'activedays' then Result := Settings.ActiveDays
@@ -205,7 +212,7 @@ procedure Start_Load_Binary(FilePath: PChar); cdecl;
 begin
   try
     if LoadInProgress then Exit;
-    LoadInProgress := True; LoadComplete := False; LoadError := False;
+    LoadInProgress := True; LoadComplete := False; LoadError := False; LoadFailed := False;
     { a database read now may bring profiles that were emptied before }
     EmptyScanNeeded := True;
     { the last load has finished its work (LoadInProgress went down at its end): this waits
@@ -222,6 +229,8 @@ begin
     if LoadThread <> nil then
       try LoadThread.Free; except end;
     LoadThread := nil;
+    LoadNote := 'the reading could not be started';
+    LoadFailed := True;
     LoadError := True;
     LoadComplete := True;
     LoadInProgress := False;
@@ -614,11 +623,46 @@ begin
   Result := (IP = RECORDER_IP) and (Hwid = '');
 end;
 
+{ The account of a player whose Steam account is not known, from the computer: first one without a
+  Steam account of its own - of several the one this computer was used on last, then the lowest
+  number. An account with a Steam account belongs to somebody: it is taken in the same order, but
+  only when there is no other one and the player has no Steam (WithSteam False). -1 for none. The
+  caller holds ProfilesCritSec. }
+function AccountOfComputer(const Hwid: string; WithSteam: Boolean): Integer;
+var
+  i, j, k: Integer;
+  Used, BestUsed: Double;
+  Own, BestOwn, Better: Boolean;
+begin
+  Result := -1;
+  BestUsed := 0;
+  BestOwn := False;
+  j := IndexFirst(HwidIndex, Hwid);
+  while (j >= 0) and (j < HwidIndex.Count) and (HwidIndex[j] = Hwid) do
+  begin
+    i := Integer(PtrInt(HwidIndex.Objects[j]));
+    Inc(j);
+    if (i < 0) or (i >= ProfileCount) then Continue;
+    Own := Length(Profiles[i].OtherSteams) > 0;
+    if Own and WithSteam then Continue;
+    Used := 0;
+    for k := 0 to High(Profiles[i].OtherHWIDs) do
+      if GetOtherDataString(Profiles[i].OtherHWIDs[k]) = Hwid then Used := Profiles[i].OtherHWIDs[k].LastUsedDate;
+    if Result < 0 then Better := True
+    else if Own <> BestOwn then Better := BestOwn
+    else if Used <> BestUsed then Better := Used > BestUsed
+    else Better := i < Result;
+    if not Better then Continue;
+    Result := i;
+    BestUsed := Used;
+    BestOwn := Own;
+  end;
+end;
+
 { Which account a player is, on every join and every change of name, on the game thread: the
-  Steam account, or else a computer that account played from - a computer of an account
-  without Steam when the player has Steam, since an account with a Steam account of its own
-  belongs to somebody else. Nothing known: a new account. The number returned is the place of
-  the account in the list, which never moves while the server runs. }
+  Steam account, or else the computer (AccountOfComputer). Nothing known: a new account. The
+  number returned is the place of the account in the list, which never moves while the server
+  runs. }
 procedure ForgetVerdictsOf(Index: Integer); forward;
 
 function Login_Player(Name, SteamID, HWID, IP: PChar; IncLoginCount: Boolean): Integer; cdecl;
@@ -658,21 +702,7 @@ begin
       end;
 
       { an empty HWID matches every profile that has one, so it must not be searched for }
-      if (FoundIdx < 0) and (SHWID <> '') then begin
-        j := IndexFirst(HwidIndex, SHWID);
-        while (j >= 0) and (j < HwidIndex.Count) and (HwidIndex[j] = SHWID) do begin
-          i := Integer(PtrInt(HwidIndex.Objects[j]));
-          if (i >= 0) and (i < ProfileCount) then begin
-            if SSteam <> '' then begin
-               { a profile that has a Steam account of its own belongs to somebody else }
-               if Length(Profiles[i].OtherSteams) = 0 then FoundIdx := i;
-            end else
-               FoundIdx := i;
-            if FoundIdx >= 0 then Break;
-          end;
-          Inc(j);
-        end;
-      end;
+      if (FoundIdx < 0) and (SHWID <> '') then FoundIdx := AccountOfComputer(SHWID, SSteam <> '');
 
       if FoundIdx < 0 then begin
         { a profile emptied by a rollback or by the cleanup is reused before the list grows -
@@ -1187,7 +1217,7 @@ begin
         end
         { with Engine = mysql an account is used by the other servers as well: its last game
           here says nothing about it }
-        else if (Settings.ProfileDays > 0) and not SharedEngine and not ProfileIsEmpty(i) and
+        else if (Settings.ProfileDays > 0) and (Hold <> HOLD_SETUP) and not SharedEngine and not ProfileIsEmpty(i) and
            (Profiles[i].Profile.LastPlayedTime > 0) and (Profiles[i].Profile.LastPlayedTime < Unused) then
         begin
           ForgetProfile(i);
@@ -1494,6 +1524,27 @@ begin
   Result := PChar(TempStringResult);
 end;
 
+{ What waits for an admin, in one line; '' when nothing does. The script asks once a second and shows
+  it once to every admin in the game, also to one who comes an hour later. }
+function Admin_Warning(): PChar; cdecl;
+begin
+  TempStringResult := '';
+  try
+    if LoadFailed then
+      TempStringResult := 'AntiFake could not read its database: nobody gets an account. /storage says why.'
+    else if Settings.Setup <> '' then
+      TempStringResult := 'settings.ini: ' + Settings.Setup + ' - this server uses its file alone.'
+    else if Settings.RetBad <> [] then
+      TempStringResult := 'settings.ini: a limit of [Retention] has no valid value, so nothing is cut (/storage retention).'
+    else if SharedWentBack then
+      TempStringResult := 'The shared database went back to an older copy, nothing is exchanged: start every server again.';
+  except
+    ExportFailed('Admin_Warning');
+    TempStringResult := '';
+  end;
+  Result := PChar(TempStringResult);
+end;
+
 { a line the script writes to the console, kept in logs/antifake/antifake.log as well }
 procedure Log_Line(Text: PChar); cdecl;
 begin
@@ -1554,10 +1605,11 @@ begin
 
     NeedsUpdate := False;
 
-    { called at every join, on the game thread: it asks again at the next join rather than wait }
+    { called at every join and once a minute for whoever is here, on the game thread: it asks again
+      a minute later rather than wait }
     if not GrabLock(GeoCritSec, 5) then
     begin
-      if Settings.Trace then TraceStep('geo check of ' + SIP + ': busy, asked at the next join');
+      if Settings.Trace then TraceStep('geo check of ' + SIP + ': busy, asked again in a minute');
       Exit;
     end;
     try

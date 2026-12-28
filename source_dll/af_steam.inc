@@ -8,9 +8,13 @@ const
     4 ... at most an hour }
   STEAM_PAUSE_FIRST = 60;
   STEAM_PAUSE_MAX = 3600;
+  { A batch without an answer goes back to the queue, each of its accounts this many times until
+    Steam answers about it: one that never gets an answer would hold up all the others. }
+  STEAM_MAX_RETURNS = 3;
+  STEAM_MAX_WAITING = 500;
   { AF-22: a bit of TSteamInfo.Filler - Steam answered who the account is, but not (yet) what it
-    was banned for: the bans shown are older or none known, and they are asked again after
-    STEAM_BANS_RETRY days, not only after SteamRefreshDays }
+    was banned for: the bans shown are older or none known, and they are asked again at the next
+    join or /steam once STEAM_BANS_RETRY days have passed, not only after SteamRefreshDays }
   STEAM_BANS_UNSURE = 1;
   STEAM_BANS_RETRY = 1 / 24;
 
@@ -20,6 +24,8 @@ var
   SteamRefusedKey: string = '';
   SteamPauseUntil: QWord = 0;
   SteamPauseStep: Integer = 0;
+  { how often an account went back to the queue ("id=times") }
+  SteamReturned: TStringList = nil;
 
 { a Steam Web API key is 32 letters and digits; anything else would change the address it goes
   in, and is refused before anything is asked }
@@ -123,11 +129,17 @@ begin
         SetLength(Answer, p - 1);
       end;
       Result := (Proc.ExitStatus = 0) and (Answer <> '');
+      { on Unix the status holds more than the code: a program the system stopped has none, and 127
+        says that there was no program to run }
       if not Result then
-        if Proc.ExitStatus <> 0 then
-          Problem := 'curl ended with code ' + IntToStr(Proc.ExitStatus)
+        if Proc.ExitStatus = 0 then
+          Problem := 'Steam sent nothing back'
+        else if Proc.ExitCode = 0 then
+          Problem := 'curl was stopped by the system'
+        else if Proc.ExitCode = 127 then
+          Problem := 'curl could not be started (SteamCurlPath = ' + Settings.CurlPath + ')'
         else
-          Problem := 'Steam sent nothing back';
+          Problem := 'curl ended with code ' + IntToStr(Proc.ExitCode);
     except
       Result := False;
       if Problem = '' then Problem := 'curl could not be run at all';
@@ -190,6 +202,53 @@ begin
   if First then
     Notice(MAX_SLOTS, Settings.ColError, 'Steam: ' + Why + ' - nothing more is asked until SteamApiKey in ' +
       'settings.ini is changed.');
+end;
+
+{ A batch got no answer (no curl, no network, Steam down or asked too often): the next one waits
+  1, 2, 4 ... minutes instead of following at once, and the accounts of this one wait for it behind
+  the others (STEAM_MAX_RETURNS). The caller holds SteamCS. }
+procedure SteamNoAnswer(const Ids: string);
+var
+  L: TStringList;
+  i, Times: Integer;
+begin
+  SteamPauseUntil := GetTickCount64 +
+    QWord(Min(STEAM_PAUSE_MAX, STEAM_PAUSE_FIRST shl Min(SteamPauseStep, 6))) * 1000;
+  Inc(SteamPauseStep);
+  if (SteamQueue = nil) or ShuttingDown then Exit;
+  if SteamReturned = nil then SteamReturned := TStringList.Create;
+  L := TStringList.Create;
+  try
+    L.CommaText := Ids;
+    for i := 0 to L.Count - 1 do
+    begin
+      Times := StrToIntDef(SteamReturned.Values[L[i]], 0);
+      if (Times >= STEAM_MAX_RETURNS) or (SteamQueue.Count >= STEAM_MAX_WAITING) or
+         (SteamQueue.IndexOf(L[i]) >= 0) then Continue;
+      if SteamReturned.Count >= 2 * STEAM_MAX_WAITING then SteamReturned.Delete(0);
+      SteamReturned.Values[L[i]] := IntToStr(Times + 1);
+      SteamQueue.Add(L[i]);
+    end;
+  finally L.Free; end;
+end;
+
+{ Steam answered about these accounts. The caller holds SteamCS. }
+procedure SteamGotAnswer(const Ids: string);
+var
+  L: TStringList;
+  i, k: Integer;
+begin
+  SteamPauseStep := 0;
+  if SteamReturned = nil then Exit;
+  L := TStringList.Create;
+  try
+    L.CommaText := Ids;
+    for i := 0 to L.Count - 1 do
+    begin
+      k := SteamReturned.IndexOfName(L[i]);
+      if k >= 0 then SteamReturned.Delete(k);
+    end;
+  finally L.Free; end;
 end;
 
 procedure TSteamThread.Execute;
@@ -333,7 +392,8 @@ begin
       end;
       { AF-22: the first answer alone does not clear the error of the batch }
       if not BansOk then
-        SetSteamError('Steam did not answer what the accounts were banned for; asked again within the hour', False);
+        SetSteamError('Steam did not answer what the accounts were banned for; asked again at the next join or ' +
+          '/steam, an hour from now at the earliest', False);
     except
       on E: Exception do SetSteamError('the answer could not be read (' + E.Message + ')', False);
     end;
@@ -343,16 +403,8 @@ begin
       SteamBusy := False;
       if (Got > 0) and BansOk then SteamLastError := ''
       else if Got = 0 then Inc(SteamFailed);
-      { no answer at all (no curl, no network, Steam down or asked too often): the next batch
-        waits 1, 2, 4 ... minutes instead of following at once }
-      if Usable then
-        SteamPauseStep := 0
-      else if not Refused then
-      begin
-        SteamPauseUntil := GetTickCount64 +
-          QWord(Min(STEAM_PAUSE_MAX, STEAM_PAUSE_FIRST shl Min(SteamPauseStep, 6))) * 1000;
-        Inc(SteamPauseStep);
-      end;
+      if Usable then SteamGotAnswer(FIds)
+      else if not Refused then SteamNoAnswer(FIds);
     finally LeaveCriticalSection(SteamCS); end;
   end;
 end;
@@ -520,9 +572,9 @@ begin
   FillChar(P.Visits[n], SizeOf(TVisitEntry), 0);
   P.Visits[n].Started := Started;
   P.Visits[n].Seconds := Seconds;
-  SetGeoString(P.Visits[n].Name, Name);
+  SetKeptString(P.Visits[n].Name, Name);
   SetGeoString(P.Visits[n].IP, Address);
-  SetGeoString(P.Visits[n].Hwid, Copy(Computer, 1, 15));
+  SetKeptString(P.Visits[n].Hwid, Copy(Computer, 1, 15));
   SetGeoString(P.Visits[n].CountryCode, Country);
   P.Visits[n].Confidence := Confidence;
   P.Visits[n].Flags := Flags;
@@ -547,8 +599,10 @@ function StoreVerdict(A, B, Verdict: Integer; const By: string): Boolean;
 var
   Key: string;
   q, k, Lo, Hi: Integer;
+  At: Double;
 begin
   Result := False;
+  At := Now;
   if (A < 0) or (B < 0) or (A = B) or (A >= ProfileCount) or (B >= ProfileCount) then Exit;
   if (Verdict < VERDICT_NONE) or (Verdict > VERDICT_IGNORE) then Exit;
   if A <= B then begin Lo := A; Hi := B; end else begin Lo := B; Hi := A; end;
@@ -558,6 +612,9 @@ begin
   begin
     k := Integer(PtrInt(VerdictIndex.Objects[q]));
     if (k < 0) or (k >= VerdictCount) then Exit;
+    { Now is local time: in the hour the clocks go back, or after a server whose clock is ahead, a
+      new decision would be older than the one it replaces, and the shared database keeps the newer }
+    if not SharedQuiet then At := Max(At, Verdicts[k].Decided + 1 / 86400);
     if Verdict = VERDICT_NONE then
     begin
       { the last one takes the place of the one that goes, so nothing has to be moved }
@@ -565,15 +622,15 @@ begin
       Dec(VerdictCount);
       RebuildVerdictIndex;
       VerdictsDirty := True;
-      SharedNoteVerdict(Lo, Hi, VERDICT_NONE, Now, By);
+      SharedNoteVerdict(Lo, Hi, VERDICT_NONE, At, By);
       Result := True;
       Exit;
     end;
     Verdicts[k].Verdict := Verdict;
-    Verdicts[k].Decided := Now;
-    SetGeoString(Verdicts[k].By, By);
+    Verdicts[k].Decided := At;
+    SetKeptString(Verdicts[k].By, By);
     VerdictsDirty := True;
-    SharedNoteVerdict(Lo, Hi, Verdict, Verdicts[k].Decided, By);
+    SharedNoteVerdict(Lo, Hi, Verdict, At, By);
     Result := True;
     Exit;
   end;
@@ -582,7 +639,7 @@ begin
     server has not received yet }
   if Verdict = VERDICT_NONE then
   begin
-    SharedNoteVerdict(Lo, Hi, VERDICT_NONE, Now, By);
+    SharedNoteVerdict(Lo, Hi, VERDICT_NONE, At, By);
     Result := True;
     Exit;
   end;
@@ -592,10 +649,10 @@ begin
   Verdicts[VerdictCount].A := Lo;
   Verdicts[VerdictCount].B := Hi;
   Verdicts[VerdictCount].Verdict := Verdict;
-  Verdicts[VerdictCount].Decided := Now;
-  SetGeoString(Verdicts[VerdictCount].By, By);
+  Verdicts[VerdictCount].Decided := At;
+  SetKeptString(Verdicts[VerdictCount].By, By);
   IndexAdd(VerdictIndex, Key, VerdictCount);
-  SharedNoteVerdict(Lo, Hi, Verdict, Verdicts[VerdictCount].Decided, By);
+  SharedNoteVerdict(Lo, Hi, Verdict, At, By);
   Inc(VerdictCount);
   VerdictsDirty := True;
   Result := True;
@@ -651,6 +708,15 @@ begin
     Result := LinkScoreOf(GetProfileActiveName(A), GetProfileActiveName(B), True, Bits, Reasons, Signals)
   else
     Result := LinkScoreOf('', '', False, Bits, Reasons, Signals);
+end;
+
+{ which pair of an account is shown first: 2 = one the admins hear about at a join, 1 = another
+  one no admin has judged, 0 = one an admin has }
+function PairRank(Verdict, Score, Signals: Integer): Integer;
+begin
+  if Verdict <> VERDICT_NONE then Result := 0
+  else if (Score >= Settings.MultiReportScore) and (Signals >= Settings.MultiMinSignals) then Result := 2
+  else Result := 1;
 end;
 
 { "3|17:3:80:2:0:Kowal|22:2:25:1:2:Rambo" - the account is tied to three others; of the first
@@ -739,7 +805,7 @@ begin
       { a key Steam refused asks nothing, so nothing waits for it }
       if SteamRefusedKey = Settings.SteamKey then Exit;
       if SteamQueue.IndexOf(Id64) >= 0 then Exit;
-      if SteamQueue.Count >= 500 then Exit;
+      if SteamQueue.Count >= STEAM_MAX_WAITING then Exit;
       SteamQueue.Add(Id64);
     finally LeaveCriticalSection(SteamCS); end;
   except
@@ -785,6 +851,7 @@ begin
         StartBackground(TSteamThread.Create(Ids));
       except
         SteamBusy := False;
+        SteamNoAnswer(Ids);
       end;
     finally LeaveCriticalSection(SteamCS); end;
   except
@@ -835,18 +902,34 @@ begin
   Result := PChar(TempStringResult);
 end;
 
-{ an admin says what a pair is; 0 takes the decision back }
+{ What an admin says about a pair, written down (VERDICT_NONE takes it back): '' when it is, else
+  why not. A new decision only about two accounts that hold someone: an emptied number (a
+  correction, the cleanup) would pass it on to the next player who gets it. The caller holds
+  ProfilesCritSec. }
+function DecideVerdict(A, B, Verdict: Integer; const By: string): string;
+
+  function Missing(N: Integer): string;
+  begin
+    Result := '';
+    if (N < 0) or (N >= ProfileCount) then Result := 'There is no account #' + IntToStr(N) + '.'
+    else if (Verdict <> VERDICT_NONE) and ProfileIsEmpty(N) then Result := 'Account #' + IntToStr(N) + ' is empty.';
+  end;
+
+begin
+  Result := Missing(A);
+  if Result = '' then Result := Missing(B);
+  if Result <> '' then Exit;
+  if StoreVerdict(A, B, Verdict, By) then Exit;
+  if VerdictCount >= MAX_VERDICTS then Result := 'The list of decisions is full.'
+  else Result := 'That pair could not be written down.';
+end;
+
 function Set_Multi_Verdict(A, B, Verdict: Integer; By: PChar): Boolean; cdecl;
 begin
   Result := False;
   if not GrabProfiles(50) then Exit;
   try
-    { AF-27: a new decision only about two accounts that hold someone - an emptied number (a
-      correction, the cleanup) would pass it on to the next player who gets it; taking an old
-      decision back stays possible }
-    if (Verdict <> VERDICT_NONE) and ((A < 0) or (B < 0) or (A >= ProfileCount) or (B >= ProfileCount) or
-       ProfileIsEmpty(A) or ProfileIsEmpty(B)) then Exit;
-    Result := StoreVerdict(A, B, Verdict, string(By));
+    Result := DecideVerdict(A, B, Verdict, string(By)) = '';
   finally UnlockProfiles; end;
 end;
 

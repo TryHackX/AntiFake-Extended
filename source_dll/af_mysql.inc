@@ -256,7 +256,7 @@ var
 begin
   Head := '(' + Sid + ', ' + IntToStr(i) + ', ';
   Logins := 0;
-  if Length(Profiles[i].OtherNames) > 0 then Logins := Profiles[i].OtherNames[0].LoginCount;
+  for j := 0 to High(Profiles[i].OtherNames) do Inc(Logins, Profiles[i].OtherNames[j].LoginCount);
   Prof.Add(Head + MyStrMax(DbText(GetProfileActiveName(i)), 64) + ', ' +
     MyStrMax(GetProfileActiveSteam(i), 32) + ', ' + MyStrMax(DbText(GetProfileActiveHWID(i)), 32) + ', ' +
     MyStrMax(GetProfileActiveIP(i), 46) + ', ' + MyDate(Profiles[i].Profile.RegisterTime) + ', ' +

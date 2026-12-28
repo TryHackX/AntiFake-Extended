@@ -218,8 +218,8 @@ begin
   V.Seconds := Secs;
   { as Visit_Note writes them: the address, the name, the computer cut to 15 letters, the country }
   SetGeoString(V.IP, IP);
-  SetGeoString(V.Name, Name);
-  SetGeoString(V.Hwid, Copy(Hwid, 1, 15));
+  SetKeptString(V.Name, Name);
+  SetKeptString(V.Hwid, Copy(Hwid, 1, 15));
   SetGeoString(V.CountryCode, Country);
   V.Confidence := Conf;
   V.Flags := Flags;
@@ -356,6 +356,7 @@ begin
   Profiles[0].Profile.LastPlayedTime := T0 + 3;
   Profiles[0].Profile.TimePlayed := 420;
   Visit(T0 + 3, 60, '198.51.100.7', #$A3#$D3'D'#$8F, '', 'PL', 90, 0, 1);
+  Visit(T0 + 4, 60, '198.51.100.7', 'R'#$D3#$AF'A W'#$CA#$AF, '', 'PL', 90, 0, 1);
   WriteProfile('cp1250', 'names with Polish letters in code page 1250, no Steam account, no computer', 1250);
 
   { 200 visits, the most an account keeps }
@@ -610,7 +611,7 @@ begin
   Body := '{"function": "LinkScoreOf", "bits": {"computer": 1, "address": 2, "steam": 4, "network": 8}, "cases": [';
   i := 0;
   for Bits := 0 to 15 do
-    for k := 0 to 4 do
+    for k := 0 to 6 do
     begin
       Named := k > 0;
       case k of
@@ -618,6 +619,8 @@ begin
         2: begin A := 'Kowalski'; B := 'Kowalsky'; end;
         3: begin A := 'Kowal'; B := 'Nowak'; end;
         4: begin A := ''; B := ''; end;
+        5: begin A := '***'; B := '-=-'; end;
+        6: begin A := '***'; B := '***'; end;
       else
         begin A := ''; B := ''; end;
       end;
@@ -669,7 +672,168 @@ begin
   WriteJson('codepage.json', Body + EOL + ']}');
 end;
 
+{ ---------------- what only the parts of the library themselves can be asked ---------------- }
+
+procedure Check(const Name: string; Ok: Boolean);
 begin
+  if Ok then Exit;
+  WriteLn('[FAIL] ', Name);
+  ExitCode := 1;
+end;
+
+{ VisitCooldownMinutes = 0: one visit a day for each address }
+procedure VisitDays;
+var
+  D: Double;
+begin
+  Settings.VisitCooldownMinutes := 0;
+  ProfileCount := 1;
+  SetLength(Profiles, 1);
+  D := Dt(2026, 3, 4, 10, 0, 0);
+  NoteVisitLocked(0, 'Player', 'HW', '192.0.2.1', 60, D, 0, 0, '');
+  NoteVisitLocked(0, 'Player', 'HW', '192.0.2.1', 60, D + 0.5, 0, 0, '');
+  Check('a visit goes on for the whole day', (Length(Profiles[0].Visits) = 1) and (Profiles[0].Visits[0].Seconds = 120));
+  NoteVisitLocked(0, 'Player', 'HW', '192.0.2.1', 60, D + 1, 0, 0, '');
+  NoteVisitLocked(0, 'Player', 'HW', '192.0.2.2', 60, D + 1, 0, 0, '');
+  Check('the next day begins another one, and so does another address', Length(Profiles[0].Visits) = 3);
+  Profiles := nil;
+  ProfileCount := 0;
+  Settings.VisitCooldownMinutes := DEF_VISIT_COOLDOWN_MINUTES;
+end;
+
+{ the place of an address is known only after its visit began }
+procedure VisitPlaces;
+var
+  D: Double;
+begin
+  ProfileCount := 1;
+  SetLength(Profiles, 1);
+  D := Dt(2026, 3, 4, 10, 0, 0);
+  NoteVisitLocked(0, 'Player', 'HW', '192.0.2.1', 60, D, 0, VF_UNKNOWN, '');
+  NoteVisitLocked(0, 'Player', 'HW', '192.0.2.1', 60, D + 1 / 1440, 0, VF_PROXY or VF_HOSTING, 'DE');
+  Check('a visit through a proxy in a server room gets its country and its marks later on', (Length(Profiles[0].Visits) = 1) and
+    (string(Profiles[0].Visits[0].CountryCode) = 'DE') and
+    ((Profiles[0].Visits[0].Flags and (VF_PROXY or VF_HOSTING or VF_UNKNOWN)) = (VF_PROXY or VF_HOSTING)));
+  Profiles := nil;
+  ProfileCount := 0;
+end;
+
+{ lookups of places that get no answer }
+procedure GeoPauses;
+var
+  k: Integer;
+
+  function Seconds: Int64;
+  begin
+    Result := (Int64(GeoPauseUntil) - Int64(GetTickCount64) + 500) div 1000;
+  end;
+
+begin
+  InitCriticalSection(GeoCritSec);
+  GeoPending := TStringList.Create;
+  GeoFailed := TStringList.Create;
+  try
+    for k := 1 to 4 do GeoLookupDone('192.0.2.' + IntToStr(k), False, -1);
+    Check('four lookups that fail together are one failure: a pause of a minute', Seconds = 60);
+    GeoPauseUntil := 0;
+    GeoLookupDone('192.0.2.5', False, -1);
+    Check('the next failure makes it two', Seconds = 120);
+    GeoPauseUntil := 0;
+    GeoLookupDone('192.0.2.6', False, 0);
+    GeoLookupDone('192.0.2.7', False, -1);
+    Check('an answer without a place is an answer: a minute again', Seconds = 60);
+  finally
+    FreeAndNil(GeoPending);
+    FreeAndNil(GeoFailed);
+    DoneCriticalSection(GeoCritSec);
+  end;
+end;
+
+{ Batches that Steam does not answer. The "curl" is this program (FakeCurl). }
+procedure SteamQuestions;
+const
+  A = '76561197961500295';
+  B = '76561197961500296';
+  C = '76561197961500297';
+  ANSWER = '{"response":{"players":[{"steamid":"' + C + '","personaname":"Player"}]},"players":[{"SteamId":"' + C + '"}]}'#10'200';
+
+  { one question to its end, whatever the pause }
+  procedure Ask(Code: Integer; const Text: string);
+  var
+    F: TStringList;
+  begin
+    F := TStringList.Create;
+    try
+      F.Add(IntToStr(Code));
+      F.Add(Text);
+      F.SaveToFile(ExtractFilePath(ParamStr(0)) + 'affixture-curl.txt');
+    finally F.Free; end;
+    SteamPauseUntil := 0;
+    Steam_Tick;
+    while SteamBusy do Sleep(5);
+  end;
+
+begin
+  InitCriticalSection(ProfilesCritSec);
+  InitCriticalSection(SteamCS);
+  InitCriticalSection(BgCS);
+  BgThreads := TList.Create;
+  SteamQueue := TStringList.Create;
+  SteamIndex := TStringList.Create;
+  Settings.SteamKey := 'TESTKEY';
+  Settings.CurlPath := ParamStr(0);
+  SteamQueue.Add(A);
+  SteamQueue.Add(B);
+  Ask(28, '');
+  Check('what curl ended with is said', SteamLastError = 'curl ended with code 28');
+  Check('a batch without an answer waits again, after a pause', (SteamQueue.Count = 2) and (SteamPauseUntil > GetTickCount64));
+  Ask(28, '');
+  Ask(28, '');
+  Check('and a third time', SteamQueue.Count = 2);
+  Ask(28, '');
+  Check('but not for good', SteamQueue.Count = 0);
+  SteamQueue.Add(C);
+  Ask(0, ANSWER);
+  Check('an account that comes later gets its answer', (SteamQueue.Count = 0) and (SteamPauseStep = 0));
+  SteamQueue.Add(A);
+  Ask(28, '');
+  Check('one that waited in vain waits for its player', SteamQueue.Count = 0);
+  SteamQueue.Add(A);
+  Ask(0, ANSWER);
+  SteamQueue.Add(A);
+  Ask(28, '');
+  Check('until Steam has answered about it', SteamQueue.Count = 1);
+  Settings.CurlPath := 'affixture-no-such-curl';
+  Ask(28, '');
+  Check('a curl that is not there is named', SteamLastError = 'curl could not be started (SteamCurlPath = affixture-no-such-curl)');
+  Settings.CurlPath := ParamStr(0);
+  Ask(0, '<html></html>'#10'403');
+  Check('nothing waits for a key that Steam refused', (SteamQueue.Count = 0) and (SteamRefusedKey = 'TESTKEY'));
+  DeleteFile(ExtractFilePath(ParamStr(0)) + 'affixture-curl.txt');
+  Settings.SteamKey := '';
+end;
+
+{ started as the "curl" of SteamQuestions: the code it ends with and what it says are in the file
+  beside it }
+procedure FakeCurl;
+var
+  F: TStringList;
+  Code: Integer;
+  S: string;
+begin
+  ReadLn(S);
+  F := TStringList.Create;
+  F.LoadFromFile(ExtractFilePath(ParamStr(0)) + 'affixture-curl.txt');
+  Code := StrToIntDef(F[0], 0);
+  F.Delete(0);
+  F.LineBreak := #10;
+  Write(TrimRight(F.Text));
+  F.Free;
+  Halt(Code);
+end;
+
+begin
+  if ParamStr(1) = '-s' then FakeCurl;
   if ParamCount < 1 then
   begin
     WriteLn('Usage: affixture <folder>');
@@ -687,6 +851,10 @@ begin
     Profiles1;
     Places;
     Vectors;
+    VisitDays;
+    VisitPlaces;
+    GeoPauses;
+    SteamQuestions;
     Written.LineBreak := EOL;
     WriteRaw('MANIFEST.txt', '; AntiFake Extended 2.2.0 - the fixtures of affixture: the file and its size' + EOL + Written.Text);
     WriteLn(Format('%d files written to %s', [Written.Count, OutDir]));

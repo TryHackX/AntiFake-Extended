@@ -211,20 +211,31 @@ begin
   end;
 end;
 
-{ The answer of the lookup comes over plain HTTP, and the country goes out to every player in
-  "joined from": a line break or another control character in it (JSON lets \n and \r through as such) is a space here, in the tables of the admins and in the database. }
-procedure SetGeoString(var Buffer: array of Char; const Value: string);
+{ V into a field, cut to its length. The answer of the lookup comes over plain HTTP, and the
+  country goes out to every player in "joined from": a line break or another control character (JSON
+  lets \n and \r through as such) is a space here, in the tables of the admins and in the database. }
+procedure SetField(var Buffer: array of Char; V: string);
 var
   Len, k: Integer;
-  V: string;
 begin
   FillChar(Buffer, Length(Buffer), 0);
-  V := Utf8ToConsole(Value);
   for k := 1 to Length(V) do
     if Ord(V[k]) < 32 then V[k] := ' ';
   Len := Length(V);
   if Len >= Length(Buffer) then Len := Length(Buffer) - 1;
   if Len > 0 then Move(V[1], Buffer, Len);
+end;
+
+{ a text that comes as UTF-8: a lookup, Steam, a table of the database }
+procedure SetGeoString(var Buffer: array of Char; const Value: string);
+begin
+  SetField(Buffer, Utf8ToConsole(Value));
+end;
+
+{ a text that is in the code page of the console already: a nick, a computer, what the library kept }
+procedure SetKeptString(var Buffer: array of Char; const Value: string);
+begin
+  SetField(Buffer, KeptToConsole(Value));
 end;
 
 { Addresses ip-api.com cannot locate: loopback, private, link-local, shared and multicast ranges }
@@ -376,7 +387,7 @@ begin
   SharedVerdictChanges[SharedVerdictCount].B := Hi;
   SharedVerdictChanges[SharedVerdictCount].Verdict := Verdict;
   SharedVerdictChanges[SharedVerdictCount].Decided := Decided;
-  SetGeoString(SharedVerdictChanges[SharedVerdictCount].By, By);
+  SetKeptString(SharedVerdictChanges[SharedVerdictCount].By, By);
   Inc(SharedVerdictCount);
 end;
 
@@ -889,21 +900,94 @@ end;
   What AntiFake did, one dated line each, next to the logs of ZitroStats: antifake.log holds the
   events (the database read and written, copies, corrections, new players, admin commands) and
   trace.log the steps of Trace = 1. The lines wait in a queue and a short-lived thread appends
-  them, so the game thread never waits for the disk. }
+  them, so the game thread never waits for the disk. A finished month of antifake.log is a file of
+  its own, antifake-YYYY-MM.log, and goes after LogKeepDays. }
 
 const
   LOG_DIR = 'logs' + DirectorySeparator + 'antifake';
+  LOG_FILE = 'antifake.log';
+  { a reader may hold the log for a moment (an editor, a copy being made) }
+  LOG_TRIES = 5;
+  LOG_WAIT_MS = 100;
 
 var
   LogCS: TRTLCriticalSection;
   LogQueue: TStringList = nil;     { "file<TAB>line" }
   LogWriting: Boolean = False;     { a thread is writing, or about to }
+  LogKeptDay: LongInt = 0;         { when the old months were looked through last (the writer's) }
 
 type
   TLogThread = class(TThread)
   protected
     procedure Execute; override;
   end;
+
+{ The first line of a new month: the file of the month of its last line gets its own name - never
+  over another file, which a rename on Linux would do without a word. When that does not work the
+  lines go on into the same file. }
+procedure EndLogMonth(const Path: string);
+var
+  Age: Int64;
+  Last: TDateTime;
+  Old: string;
+  n: Integer;
+begin
+  Age := FileAge(Path);
+  if Age = -1 then Exit;
+  Last := FileDateToDateTime(Age);
+  if FormatDateTime('yyyymm', Last) >= FormatDateTime('yyyymm', Now) then Exit;
+  Old := ChangeFileExt(Path, '-' + FormatDateTime('yyyy-mm', Last) + '.log');
+  if FileExists(Old) then Exit;
+  for n := 1 to LOG_TRIES do
+  begin
+    if RenameFile(Path, Old) then Exit;
+    Sleep(LOG_WAIT_MS);
+  end;
+end;
+
+{ LogKeepDays, looked at once a day: a month that ended longer ago goes. What went, as lines for the
+  log. Only antifake-YYYY-MM.log is ours; any other file of the folder stays. }
+function DropOldLogs: string;
+var
+  SR: TSearchRec;
+  Month: string;
+  Y, M: Integer;
+  First: TDateTime;
+begin
+  Result := '';
+  if (Settings.LogKeepDays <= 0) or (LogKeptDay = Trunc(Now)) then Exit;
+  LogKeptDay := Trunc(Now);
+  if FindFirst(LOG_DIR + DirectorySeparator + 'antifake-*.log', faAnyFile, SR) = 0 then
+    repeat
+      Month := Copy(SR.Name, 10, Length(SR.Name) - 13);
+      Y := StrToIntDef(Copy(Month, 1, 4), 0);
+      M := StrToIntDef(Copy(Month, 6, 2), 0);
+      if (Format('%.4d-%.2d', [Y, M]) <> Month) or not TryEncodeDate(Y, M, 1, First) then Continue;
+      if Trunc(Now) - IncMonth(First) < Settings.LogKeepDays then Continue;
+      if DeleteFile(LOG_DIR + DirectorySeparator + SR.Name) then
+        Result := Result + FormatDateTime('yyyy-mm-dd hh:nn:ss', Now) + '  log: deleted ' + SR.Name +
+          ' (LogKeepDays = ' + IntToStr(Settings.LogKeepDays) + ')' + LineEnding;
+    until FindNext(SR) <> 0;
+  FindClose(SR);
+end;
+
+{ the log open at its end }
+function OpenLog(const Path: string): TFileStream;
+var
+  n: Integer;
+begin
+  Result := nil;
+  for n := 1 to LOG_TRIES do
+    try
+      if not FileExists(Path) then Exit(TFileStream.Create(Path, fmCreate));
+      Result := TFileStream.Create(Path, fmOpenWrite or fmShareDenyWrite);
+      Result.Seek(0, soEnd);
+      Exit;
+    except
+      if n = LOG_TRIES then raise;
+      Sleep(LOG_WAIT_MS);
+    end;
+end;
 
 procedure WriteLogLines(Lines: TStringList);
 var
@@ -928,12 +1012,12 @@ begin
       try
         ForceDirectories(LOG_DIR);
         Path := LOG_DIR + DirectorySeparator + Name;
-        if FileExists(Path) then
+        if Name = LOG_FILE then
         begin
-          F := TFileStream.Create(Path, fmOpenWrite or fmShareDenyWrite);
-          F.Seek(0, soEnd);
-        end
-        else F := TFileStream.Create(Path, fmCreate);
+          EndLogMonth(Path);
+          Text := Text + DropOldLogs;
+        end;
+        F := OpenLog(Path);
         try
           F.WriteBuffer(Text[1], Length(Text));
         finally F.Free; end;
@@ -1011,7 +1095,7 @@ end;
 
 procedure LogEvent(const Line: string);
 begin
-  LogTo('antifake.log', Line);
+  LogTo(LOG_FILE, Line);
 end;
 
 var

@@ -50,7 +50,7 @@ exports
   Visit_Note, Get_Visit_Count, Get_Result_Item_Location, Get_Result_Item_Confidence, Get_Result_Item_Flags,
   Steam_Note, Steam_Tick, Get_Steam_Info, Get_Steam_Status,
   Journal_Flush, Journal_Final, Get_Journal_Status, Get_Backup_List, Restore_Backup,
-  Mysql_Tick, Get_Mysql_Status, Get_Load_Note, Notice_Line, Start_Save_For, Save_After_Load,
+  Mysql_Tick, Get_Mysql_Status, Get_Load_Note, Notice_Line, Admin_Warning, Start_Save_For, Save_After_Load,
   { the door the script knocks on, and the lines it reads back }
   Run_Command, Command_Busy, Command_Started_Task, Out_Count, Out_Line, Out_Color, Out_Clear, Out_Drop,
   Set_Online, Clear_Online, Render_Result, Multi_Notice, Log_Line,
@@ -182,6 +182,7 @@ finalization
   for i := 0 to MAX_SLOTS do FreeAndNil(Outp[i].Lines);
   FreeAndNil(NoticeList);
   FreeAndNil(SteamQueue);
+  FreeAndNil(SteamReturned);
   TraceReady := False;
   DoneCriticalSection(TraceCS);
   DoneCriticalSection(SteamCS);

@@ -459,33 +459,3 @@ begin
   end;
   SetLength(Result, n);
 end;
-
-{ Two rows instead of the whole matrix: the distance only ever needs the row above and the
-  one being filled, so a pair of 20-letter nicks wants 2 x 21 numbers, not 441 - and the
-  fuzzy search compares one name against every profile there is. }
-function LevenshteinDistance(S1, S2: string): Integer;
-var
-  Len1, Len2, i, j, Cost, Prev, Temp: Integer;
-  Row: array of Integer;
-begin
-  Len1 := Length(S1);
-  Len2 := Length(S2);
-  if Len1 = 0 then Exit(Len2);
-  if Len2 = 0 then Exit(Len1);
-  Row := nil;
-  SetLength(Row, Len2 + 1);
-  for j := 0 to Len2 do Row[j] := j;
-  for i := 1 to Len1 do
-  begin
-    Prev := Row[0];          { the value above and to the left }
-    Row[0] := i;
-    for j := 1 to Len2 do
-    begin
-      Temp := Row[j];
-      if S1[i] = S2[j] then Cost := 0 else Cost := 1;
-      Row[j] := Min(Min(Row[j] + 1, Row[j - 1] + 1), Prev + Cost);
-      Prev := Temp;
-    end;
-  end;
-  Result := Row[Len2];
-end;

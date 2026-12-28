@@ -28,6 +28,7 @@ type
   TViewOpt = record
     Gen: Integer;        { the search they belong to; 0 = none }
     Simple: Boolean;     { /lastvisitors for players: who, when, how long - no address, no place }
+    ByFirst: Boolean;    { the visits are sorted by the first one of a row, so that date is shown }
     ListKey: Integer;    { /listprofiles: what it is sorted by (LIST_BY_*) }
     ListDesc: Boolean;
     ListDone: Boolean;   { the rows are in that order already }
@@ -315,6 +316,21 @@ begin
   Say(Slot, CLR_DATA, 'S = the MysqlServerId of the server, # = the account there');
 end;
 
+{ is there a result to draw; the slot hears when there is none }
+function HasResult(Slot: Integer; const Snap: TSearchResult): Boolean;
+begin
+  Result := False;
+  if Snap.PlayerID <> Slot then
+  begin
+    if Is_Task_In_Progress(Slot) then Say(Slot, CLR_WARN, 'Your last search is still running; its answer comes in a moment.')
+    else Say(Slot, CLR_WARN, 'That result is gone, please ask again.');
+  end
+  else if not Snap.Success then
+    Say(Slot, CLR_ERROR, 'The search failed; ask again.')
+  else
+    Result := True;
+end;
+
 { One page of the result a slot is holding, drawn from a copy taken under the slot's lock (a new
   search or a player who leaves replaces the result meanwhile). In the tables of accounts the
   first column numbers the rows: a <command>p <row> asks about the account in that row. }
@@ -324,17 +340,20 @@ var
   Snap: TSearchResult;
   Opt: TViewOpt;
   i, First, Last, Total, Pages, Risk, Sim, Color, Share, RowW, NW, VW, AW: Integer;
-  A, B, C, Lead: string;
+  A, B, C, Lead, When: string;
   ServerWide, ByCountry: Boolean;
+
+  { the date of a row of visits: the last of them, or the first when the rows stand by it }
+  function VisitDate(const Row: TSearchResultItem): string;
+  begin
+    if Opt.ByFirst then Result := DateTimeText(Row.FirstUsedDate) else Result := DateTimeText(Row.LastUsedDate);
+  end;
+
 begin
   PrepareList(Slot);
   Snap := ViewSnapshot(Slot, Opt);
   R := @Snap;
-  if R^.PlayerID <> Slot then
-  begin
-    Say(Slot, CLR_WARN, 'That result is gone, please ask again.');
-    Exit;
-  end;
+  if not HasResult(Slot, Snap) then Exit;
   Total := R^.ResultCount;
   if Total > Length(R^.Results) then Total := Length(R^.Results);
   if Total = 0 then
@@ -378,8 +397,18 @@ begin
           end;
         end
         else A := 'Last seen';
+        { the name that /searchall found need not be the one the account has now; with a second
+          column of names there is room for 18 letters of each }
+        C := '';
+        VW := 0;
+        if R^.TaskType = TASK_SEARCHID then
+        begin
+          NW := Min(NW, 18);
+          VW := ColWidth(Snap, 1, 'Name found', 18);
+          C := Pad('Name found', VW, 0) + ' | ';
+        end;
         Say(Slot, CLR_MAIN, Pad('#', RowW, 1) + ' | ' + Pad('Account', 7, 1) + ' | ' +
-            Pad('Name', NW, 0) + ' | ' + Pad('Names', 5, 1) + ' | ' + Pad('Steam', 5, 1) + ' | ' +
+            Pad('Name', NW, 0) + ' | ' + C + Pad('Names', 5, 1) + ' | ' + Pad('Steam', 5, 1) + ' | ' +
             Pad('PC', 3, 1) + ' | ' + Pad('IP', 3, 1) + ' | ' + A);
         for i := First to Last do
         begin
@@ -393,9 +422,10 @@ begin
             end;
           end
           else B := DateText(R^.Results[i].LastUsedDate);
+          if R^.TaskType = TASK_SEARCHID then C := Pad(CutCell(R^.Results[i].DataString, VW), VW, 0) + ' | ';
           Say(Slot, CLR_DATA, Pad(IntToStr(i + 1), RowW, 1) + ' | ' +
               Pad('#' + IntToStr(R^.Results[i].ProfileIndex), 7, 1) + ' | ' +
-              Pad(R^.Results[i].ActiveName, NW, 0) + ' | ' +
+              Pad(CutCell(R^.Results[i].ActiveName, NW), NW, 0) + ' | ' + C +
               Pad(IntToStr(R^.Results[i].NamesCount), 5, 1) + ' | ' +
               Pad(IntToStr(R^.Results[i].SteamsCount), 5, 1) + ' | ' +
               Pad(IntToStr(R^.Results[i].HWIDsCount), 3, 1) + ' | ' +
@@ -420,7 +450,7 @@ begin
             else A := 'ordinary';
             end;
             if Risk > 0 then Color := CLR_WARN else Color := CLR_DATA;
-            Say(Slot, Color, Pad(IntToStr(R^.Results[i].SubIndex), 3, 1) + ' | ' +
+            Say(Slot, Color, Pad(IntToStr(i + 1), 3, 1) + ' | ' +
                 Pad(AddressFor(Slot, R^.Results[i].ProfileIndex, R^.Results[i].DataString), AW, 0) + ' | ' +
                 Pad(A, 8, 0) + ' | ' + Pad(SecondsText(R^.Results[i].TimePlayed), 9, 1) + ' | ' +
                 Pad(DateText(R^.Results[i].LastUsedDate), 10, 0) + ' | ' +
@@ -439,7 +469,7 @@ begin
           for i := First to Last do
           begin
             A := SecretFor(Slot, R^.Results[i].ProfileIndex, R^.Kind, R^.Results[i].DataString);
-            Say(Slot, CLR_DATA, Pad(IntToStr(R^.Results[i].SubIndex), 3, 1) + ' | ' +
+            Say(Slot, CLR_DATA, Pad(IntToStr(i + 1), 3, 1) + ' | ' +
                 Pad(A, VW, 0) + ' | ' +
                 Pad(CountText(R^.Results[i].LoginCount), 6, 1) + ' | ' +
                 Pad(SecondsText(R^.Results[i].TimePlayed), 9, 1) + ' | ' +
@@ -502,17 +532,21 @@ begin
     TASK_VISITS, TASK_UNIQUE_VISITS:
       begin
         ServerWide := R^.ProfileIndex < 0;
+        { a row of /visits is one visit, any other row stands for several }
+        if R^.TaskType = TASK_VISITS then When := 'When'
+        else if Opt.ByFirst then When := 'First visit'
+        else When := 'Last visit';
         if (R^.TaskType = TASK_UNIQUE_VISITS) and (R^.Kind = 2) and
            (Opt.Simple or not ViewerAdmin[Slot]) then
         begin
           { !lastvisitors: who came, when, how often and for how long, and on which account -
             no address and no place. The players get this one, and so does an admin who asks
             with the ! of the players; /lastvisitors of an admin is the table below. }
-          Say(Slot, CLR_MAIN, Pad('#', RowW, 1) + ' | ' + Pad('Last visit', 16, 0) + ' | ' +
+          Say(Slot, CLR_MAIN, Pad('#', RowW, 1) + ' | ' + Pad(When, 16, 0) + ' | ' +
               Pad('Visits', 6, 1) + ' | ' + Pad('Time', 8, 1) + ' | ' + Pad('Account', 7, 1) + ' | Name');
           for i := First to Last do
             Say(Slot, CLR_DATA, Pad(IntToStr(i + 1), RowW, 1) + ' | ' +
-                Pad(DateTimeText(R^.Results[i].LastUsedDate), 16, 0) + ' | ' +
+                Pad(VisitDate(R^.Results[i]), 16, 0) + ' | ' +
                 Pad(CountText(R^.Results[i].LoginCount), 6, 1) + ' | ' +
                 Pad(SecondsText(R^.Results[i].TimePlayed), 8, 1) + ' | ' +
                 Pad('#' + IntToStr(R^.Results[i].ProfileIndex), 7, 1) + ' | ' +
@@ -524,7 +558,7 @@ begin
             100 letters wide, so what the visits were (the flags) goes on the line of the place
             below each row: as a last column it ran past the width of every other table. }
           AW := ColWidth(Snap, 1, 'Address', 39);
-          Say(Slot, CLR_MAIN, Pad('#', RowW, 1) + ' | ' + Pad('Last visit', 16, 0) + ' | ' +
+          Say(Slot, CLR_MAIN, Pad('#', RowW, 1) + ' | ' + Pad(When, 16, 0) + ' | ' +
               Pad('Visits', 6, 1) + ' | ' + Pad('Time', 8, 1) + ' | ' + Pad('Account', 7, 1) + ' | ' +
               Pad('Name', NW, 0) + ' | ' + Pad('Address', AW, 0));
           for i := First to Last do
@@ -534,7 +568,7 @@ begin
             else if Risk >= 30 then Color := CLR_WARN
             else Color := CLR_ERROR;
             Say(Slot, Color, Pad(IntToStr(i + 1), RowW, 1) + ' | ' +
-                Pad(DateTimeText(R^.Results[i].LastUsedDate), 16, 0) + ' | ' +
+                Pad(VisitDate(R^.Results[i]), 16, 0) + ' | ' +
                 Pad(CountText(R^.Results[i].LoginCount), 6, 1) + ' | ' +
                 Pad(SecondsText(R^.Results[i].TimePlayed), 8, 1) + ' | ' +
                 Pad('#' + IntToStr(R^.Results[i].ProfileIndex), 7, 1) + ' | ' +
@@ -561,7 +595,7 @@ begin
           if AW > 44 then AW := 44;
           { the visits of the whole server (/lastvisits) say whose they are }
           if ServerWide then Lead := Pad('#', RowW, 1) + ' | ' else Lead := '';
-          B := Pad('When', 16, 0) + ' | ' + Pad('For', 8, 1) + ' | ';
+          B := Pad(When, 16, 0) + ' | ' + Pad('For', 8, 1) + ' | ';
           if ServerWide then B := B + Pad('Account', 7, 1) + ' | ';
           if ByCountry then C := ' | Flags' else C := '';
           Say(Slot, CLR_MAIN, Lead + B + Pad('Name', NW, 0) + ' | ' + Pad(A, AW, 0) + ' | ' +
@@ -573,7 +607,7 @@ begin
             else if Risk >= 30 then Color := CLR_WARN
             else Color := CLR_ERROR;
             if ServerWide then Lead := Pad(IntToStr(i + 1), RowW, 1) + ' | ' else Lead := '';
-            B := Pad(DateTimeText(R^.Results[i].FirstUsedDate), 16, 0) + ' | ' +
+            B := Pad(VisitDate(R^.Results[i]), 16, 0) + ' | ' +
                  Pad(SecondsText(R^.Results[i].TimePlayed), 8, 1) + ' | ';
             if ServerWide then B := B + Pad('#' + IntToStr(R^.Results[i].ProfileIndex), 7, 1) + ' | ';
             if ByCountry then C := ' | ' + FlagsText(R^.Results[i].MatchType) else C := '';
@@ -727,12 +761,19 @@ begin
       Say(Slot, CLR_DATA, Pad(IntToStr(i + 1), RowW, 1) + ' | ' + R^.Results[i].DataString);
   end;
 
-  { the other servers under the first page }
+  { what the table means and the other servers, under the first page }
   if Page = 1 then
+  begin
+    if R^.TaskType = TASK_MULTI then Say(Slot, CLR_DATA, ScoreLegend)
+    else if (R^.TaskType = TASK_VISITS) or ((R^.TaskType = TASK_UNIQUE_VISITS) and (R^.Kind <> 2)) then
+      Say(Slot, CLR_DATA, VISITS_LEGEND)
+    else if (R^.TaskType = TASK_UNIQUE_VISITS) and ViewerAdmin[Slot] and not Opt.Simple then
+      Say(Slot, CLR_DATA, FLAGS_LEGEND);
     SayForeign(Slot, R^.Foreign, R^.ForeignNote);
+  end;
   C := IntToStr(Total) + ' rows in ' + FormatFloat('0.000', R^.ExecutionTime) + ' s';
-  if Pages > 1 then C := C + '   ' + CMD_PREFIX + 'af_next / ' + CMD_PREFIX + 'af_prev / ' +
-                            CMD_PREFIX + 'af_page n';
+  if (Pages > 1) and MayUse(Slot, 'page') then
+    C := C + '   ' + PrefixFor(Slot) + 'af_next / ' + PrefixFor(Slot) + 'af_prev / ' + PrefixFor(Slot) + 'af_page n';
   Say(Slot, CLR_INFO, Pad('page ' + IntToStr(Page) + '/' + IntToStr(Pages) + '   ' + C,
       VIEW_WIDTH, 2));
 end;
@@ -742,17 +783,14 @@ procedure RenderStatus(Slot: Integer);
 var
   R: PSearchResult;
   Snap: TSearchResult;
-  i, n, Idx: Integer;
-  Line, Steam: string;
+  i, n, Idx, Color: Integer;
+  Line, Steam, Title: string;
+  Worth: Boolean;
   Items: TStringList;
 begin
   Snap := ResultSnapshot(Slot);
   R := @Snap;
-  if R^.PlayerID <> Slot then
-  begin
-    Say(Slot, CLR_WARN, 'That result is gone, please ask again.');
-    Exit;
-  end;
+  if not HasResult(Slot, Snap) then Exit;
   Idx := R^.ProfileIndex;
   if Idx < 0 then
   begin
@@ -765,7 +803,7 @@ begin
   Say(Slot, CLR_MAIN, Pad('Time played', 14, 0) + ': ' + SecondsText(R^.TimePlayed) +
       '    ' + Pad('As spectator', 12, 0) + ': ' + SecondsText(R^.TimeOnSpectator));
   if R^.TopLocations <> '' then
-    Say(Slot, CLR_MAIN, Pad('Comes from', 14, 0) + ': ' + R^.TopLocations);
+    SayLabelled(Slot, CLR_MAIN, 'Comes from', 14, StringReplace(R^.TopLocations, ' | ', '; ', [rfReplaceAll]));
 
   Steam := SteamLineOf(Idx);
   if Steam <> '' then Say(Slot, CLR_MAIN, Pad('Steam', 14, 0) + ': ' + Steam);
@@ -773,12 +811,23 @@ begin
   { the ties are for a viewer who may ask /multi about this account (the search left them out
     for anybody else, and the summary below would tell them all the same) }
   Line := '';
-  if R^.Kind <> STATUS_TIES_NONE then Line := MultiSummaryOf(Idx);
+  if R^.Kind <> STATUS_TIES_NONE then Line := MultiSummaryOf(Idx, Worth);
   if Line <> '' then
   begin
-    SaySection(Slot, 'Looks like one person with');
-    Say(Slot, CLR_WARN, Line);
-    Say(Slot, CLR_DATA, CMD_PREFIX + 'multi ' + IntToStr(Idx) + ' for the whole list');
+    if Worth then
+    begin
+      Title := 'Looks like one person with';
+      Color := CLR_WARN;
+    end
+    else
+    begin
+      Title := 'Tied to other accounts';
+      Color := CLR_DATA;
+    end;
+    SaySection(Slot, Title);
+    Say(Slot, Color, Line);
+    if MayUse(Slot, 'multi') then
+      Say(Slot, CLR_DATA, PrefixFor(Slot) + 'multi #' + IntToStr(Idx) + ' for the whole list');
   end;
 
   n := Min(R^.ResultCount, Length(R^.Results));
@@ -793,7 +842,8 @@ begin
       begin
         if i >= 12 then
         begin
-          Items.Add(IntToStr(n - 12) + ' more: ' + CMD_PREFIX + 'af_page 1');
+          if MayUse(Slot, 'page') then Items.Add(IntToStr(n - 12) + ' more: ' + PrefixFor(Slot) + 'af_page 1')
+          else Items.Add(IntToStr(n - 12) + ' more');
           Break;
         end;
         Items.Add(Copy('#' + IntToStr(R^.Results[i].ProfileIndex) + ' ' + R^.Results[i].ActiveName, 1, 32));

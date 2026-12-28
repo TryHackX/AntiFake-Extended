@@ -134,7 +134,8 @@ var
   GetVerdict: TGetVerdict;
   MultiStats: TReport;
   JournalFlush: TVoidProc;
-  LoadNote, NoticeLine: TReport;
+  LoadNote, NoticeLine, AdminWarning: TReport;
+  Held: TFileStream;
   MysqlStatus: TReport;
   MysqlIni: AnsiString;
   JournalStatus, BackupList: TReport;
@@ -168,7 +169,7 @@ var
   AuditIni, LongName, Line: AnsiString;
   { the audit of 2026-10-06 }
   LogLine: TPathProc;
-  LogMark, LogText: AnsiString;
+  LogMark, LogText, LogPath, OldLog, LogOut, LogIn: AnsiString;
   LogWait: Integer;
   LoginResult: TVisitCount;
   ProfileHwid, PlayedOf, FirstDate: TNameOf;
@@ -177,14 +178,16 @@ var
   NetA, NetB, ShX, ShY, MnA, MnB: LongInt;
   Played: Int64;
   Lines: TStringList;
-  SrcF, DstF: TFileStream;
+  OldDb, Yesterday: AnsiString;
   { round 3 of 2026-09-23 }
   LoadMillis: TCount;
   StartedTask: TSlotFlag;
-  ClearOnline: TSelect;
+  ClearOnline, ClearResult: TSelect;
   R3Db: AnsiString;
   RGhost, REcho, RDelta, RAlpha, RCharlie, RBravo: LongInt;
-  RHash1, RHashKowal, RAt2, RCaret1, RTopGun, RTop, RCount, RBigTime, RBig, RHash99, RDots: LongInt;
+  RHash1, RHashKowal, RAt2, RCaret1, RTopGun, RTop, RCount, RBigTime, RBig, RHash99, RDots, RGone: LongInt;
+  TiedA, TiedB, TiedC, StrongA, StrongB, StrongC, SignsA, SignsB, HomeA, HomeB: LongInt;
+  Letters: Boolean;
   RSchoolA, RSchoolB: LongInt;
 
   { settings.ini for one test: the given lines, and nothing else }
@@ -252,6 +255,39 @@ var
       until FindNext(SR) <> 0;
       FindClose(SR);
     end;
+  end;
+
+  { every date of today in a database file, moved back by so many days }
+  procedure AgeFile(const Path: AnsiString; Days: LongInt);
+  var
+    F: TFileStream;
+    Data: AnsiString;
+    D, Lo, Hi: Double;
+    k: LongInt;
+    Q: Int64;
+  begin
+    Lo := Now - 1;
+    Hi := Now + 1;
+    F := TFileStream.Create(Path, fmOpenReadWrite);
+    try
+      SetLength(Data, F.Size);
+      F.ReadBuffer(Data[1], Length(Data));
+      k := 1;
+      while k <= Length(Data) - 7 do
+      begin
+        { compared as whole numbers: what is no date may be no number either }
+        Move(Data[k], Q, 8);
+        if (Q >= PInt64(@Lo)^) and (Q <= PInt64(@Hi)^) then
+        begin
+          D := PDouble(@Q)^ - Days;
+          Move(D, Data[k], 8);
+          Inc(k, 7);
+        end;
+        Inc(k);
+      end;
+      F.Position := 0;
+      F.WriteBuffer(Data[1], Length(Data));
+    finally F.Free; end;
   end;
 
   procedure Truncate(const Path: AnsiString; Keep: Int64);
@@ -324,6 +360,81 @@ var
     for k := 0 to OutCount(Slot) - 1 do Result := Result + StrPas(OutLine(Slot, k)) + #10;
   end;
 
+  { a log, read without holding it }
+  function LogHas(const Path, Text: AnsiString): Boolean;
+  var F: TFileStream; Buf: AnsiString;
+  begin
+    Result := False;
+    if not FileExists(Path) then Exit;
+    F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+    try
+      SetLength(Buf, F.Size);
+      if Length(Buf) > 0 then SetLength(Buf, F.Read(Buf[1], Length(Buf)));
+    finally F.Free; end;
+    Result := Pos(Text, Buf) > 0;
+  end;
+
+  { waits at most 5 seconds for it }
+  function LogGets(const Path, Text: AnsiString): Boolean;
+  var T: LongInt;
+  begin
+    T := 0;
+    while (T < 50) and not LogHas(Path, Text) do begin Sleep(100); Inc(T); end;
+    Result := T < 50;
+  end;
+
+  function TooWide(const Text: string; Most: LongInt): Boolean;
+  var L: TStringList; k: LongInt;
+  begin
+    Result := False;
+    L := TStringList.Create;
+    try
+      L.Text := Text;
+      for k := 0 to L.Count - 1 do
+        if Length(L[k]) > Most then Result := True;
+    finally L.Free; end;
+  end;
+
+  { an answer with the settings of a fresh file: a player may ask only about themselves }
+  function AskSelf(Slot: LongInt; const Cmd, Params: AnsiString): AnsiString;
+  begin
+    UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60']);
+    Result := AskAll(Slot, Cmd, Params, False);
+  end;
+
+  { until the worker of the slot is done }
+  procedure WaitSlot(Slot: LongInt);
+  var T: LongInt;
+  begin
+    T := 0;
+    while (T < 1000) and SlotBusy(Slot) do begin Sleep(5); Inc(T); end;
+  end;
+
+  { how many numbered rows a table has when the numbers of one column ("#12", "95 (3)") only go
+    up, or only down; 0 when they do not }
+  function RowsInOrder(const S: AnsiString; Col: LongInt; Up: Boolean): LongInt;
+  var L: TStringList; Cell: AnsiString; k, c, V, Last: LongInt;
+  begin
+    Result := 0;
+    Last := 0;
+    L := TStringList.Create;
+    try
+      L.Text := S;
+      for k := 0 to L.Count - 1 do
+      begin
+        Cell := L[k] + ' | ';
+        if StrToIntDef(Trim(Copy(Cell, 1, Pos(' | ', Cell) - 1)), 0) <= 0 then Continue;
+        for c := 2 to Col do Delete(Cell, 1, Pos(' | ', Cell) + 2);
+        Cell := Trim(Copy(Cell, 1, Pos(' | ', Cell) - 1));
+        if Copy(Cell, 1, 1) = '#' then Delete(Cell, 1, 1);
+        V := StrToIntDef(Copy(Cell + ' ', 1, Pos(' ', Cell + ' ') - 1), -1);
+        if (Result > 0) and ((Up and (V < Last)) or (not Up and (V > Last))) then begin Result := 0; Exit; end;
+        Last := V;
+        Inc(Result);
+      end;
+    finally L.Free; end;
+  end;
+
   { the rows of a list name these accounts in this order ("| Name ") }
   function InOrder(const S: AnsiString; const Names: array of AnsiString): Boolean;
   var k, P, Last: LongInt;
@@ -361,11 +472,22 @@ var
   end;
 
 const
+  CAPITALS: array[0..3] of AnsiString = ('R'#$D3#$AF'A', 'W'#$CA#$AF, #$AF#$D3#$A3'W', 'M'#$CA#$AF'NY');
   Locals: array[0..7] of AnsiString = ('127.0.0.1', '10.1.2.3', '192.168.0.10', '172.20.5.1', '169.254.1.1',
     '100.64.0.1', 'localhost', '');
   CmdPlain: array[0..5] of AnsiString = ('search', 'status', 'help', 'next', 'prev', 'page');
   Named: array[0..11] of AnsiString = ('af_search', 'afsearch', 'af_status', 'afstatus', 'af_help', 'afhelp',
     'af_next', 'afnext', 'af_prev', 'afprev', 'af_page', 'afpage');
+  EVERY_COMMAND: array[0..57] of AnsiString = ('af_search', 'afsearch', 'searchall', 'smartsearch', 'advancedsearch',
+    'privacy', 'privacyall', 'checkp', 'checkd', 'statusa', 'af_status', 'afstatus', 'mystatus', 'mynames', 'listprofiles',
+    'listprofilesonline', 'listonline', 'online', 'showid', 'showprofileid', 'visits', 'uniquevisits', 'uvisits',
+    'locations', 'visitstats', 'visitmetrics', 'visitsof', 'whofrom', 'locate', 'locateall', 'showlocate', 'geosearch',
+    'steam', 'mysteam', 'steamstatus', 'multi', 'multiaccounts', 'multiset', 'setmulti', 'storage', 'afstorage',
+    'antifake', 'af_help', 'afhelp', 'af_next', 'afnext', 'af_prev', 'afprev', 'af_page', 'afpage', 'lastvisits',
+    'lastvisitors', 'af_days', 'afdays', 'af_balance', 'afbalance', 'af_pair', 'afpair');
+  EVERY_FORM: array[0..8] of AnsiString = ('visitsp', 'uniquevisitsi', 'uvisitsid', 'statusaid', 'af_statusp', 'multii',
+    'privacyid', 'privacyalli', 'checkpp');
+  OWN_COMMANDS: array[0..5] of AnsiString = ('visits', 'uniquevisits', 'locations', 'steam', 'locate', 'af_status');
 begin
   Lib := LoadLibrary(ParamStr(1));
   Check('library loads', Lib <> NilHandle);
@@ -895,7 +1017,7 @@ begin
     L.Add('[Steam]');
     L.Add('SteamApiKey = 0000000000000000000000000000TEST');
     L.Add('SteamBatchSize = 5');
-    L.Add('SteamCurlPath = aftest-no-such-curl');
+    L.Add('SteamCurlPath = C:/Programs and tools/a folder with a long name/another one/aftest-no-such-curl-anywhere.exe');
     L.Add('SteamTimeoutSeconds = 2');
     L.SaveToFile(SteamIni);
   finally
@@ -912,10 +1034,9 @@ begin
     Pos('waiting 1', StrPas(SteamStatus())) > 0);
   SteamTick();
   n := 0;
-  while (n < 250) and (Pos('waiting 0', StrPas(SteamStatus())) = 0) do begin Sleep(20); Inc(n); end;
-  Check('the batch leaves the queue', Pos('waiting 0', StrPas(SteamStatus())) > 0);
-  n := 0;
-  while (n < 250) and (Pos('answered 0', StrPas(SteamStatus())) = 0) do begin Sleep(20); Inc(n); end;
+  while (n < 250) and (Pos('failed 1', StrPas(SteamStatus())) = 0) do begin Sleep(20); Inc(n); end;
+  Check('a batch that got no answer waits for another turn', (Pos('waiting 1', StrPas(SteamStatus())) > 0) and
+    (Pos('the next question in ', StrPas(SteamStatus())) > 0));
   Check('a curl that is not there costs nothing but the answer',
     (Pos('asked 1', StrPas(SteamStatus())) > 0) and
     (Pos('answered 0', StrPas(SteamStatus())) > 0) and
@@ -1106,6 +1227,7 @@ begin
   OutLine := TSlotLine(GetProcedureAddress(Lib, 'Out_Line'));
   SetOnline := TSetOnline(GetProcedureAddress(Lib, 'Set_Online'));
   RenderRes := TSelect(GetProcedureAddress(Lib, 'Render_Result'));
+  StartedTask := TSlotFlag(GetProcedureAddress(Lib, 'Command_Started_Task'));
   Check('answer exports found', Assigned(OutCount) and Assigned(OutLine) and Assigned(SetOnline) and
     Assigned(RenderRes));
   HkIdx := ProfileCount();
@@ -1164,6 +1286,41 @@ begin
   Said := AskList(9, 'lastvisitors', '');
   Check('/lastvisitors has one row per account', (Pos('Last visit', Said) > 0) and
     (Occurs('#' + IntToStr(Keeper) + ' ', Said) = 1) and (Occurs('#' + IntToStr(UpIdx) + ' ', Said) = 1));
+  { how a time is said, and what the line above a list promises }
+  Yesterday := FormatDateTime('yyyy-mm-dd', Date - 1);
+  Said := Ask(10, 'visitstats', '7', True);
+  Check('a number alone is no time, and the answer says how one is said', (Pos('No such time: 7.', Said) > 0) and
+    (Pos('range = 7d, 30d, all, today, yesterday, a day (', Said) > 0) and (Pos('7d means the last 7 days.', Said) > 0) and
+    not StartedTask(10));
+  Check('nor are half a range, a day that does not exist and two days back to front',
+    (Pos('No such time: 2026-02-31.', Ask(10, 'visits', 'up 2026-02-31', True)) > 0) and
+    (Pos('No such time: 2026-09-01...', Ask(10, 'lastvisits', '2026-09-01..', True)) > 0) and
+    (Pos('No such time: today..yesterday.', Ask(10, 'lastvisitors', 'today..yesterday', True)) > 0) and
+    (Pos('No such time: 0d.', Ask(10, 'visitsof', 'PL 0d', True)) > 0));
+  Check('/visitstats says the time it covers', Pos('by country (since ' + FormatDateTime('yyyy-mm-dd', Now - 7) + ' ',
+    AskList(10, 'visitstats', '7d')) > 0);
+  Said := Ask(10, 'visits', '123456', True);
+  Check('a number that nobody is called like is not found, and may have been meant as days',
+    (Pos('No account found for: 123456', Said) > 0) and (Pos('123456d means the last 123456 days.', Said) > 0));
+  VisitNote(UpIdx, PChar('up'), PChar('HW-UP'), PChar('32.2.2.3'), 86400);
+  Said := AskList(9, 'lastvisitors', 'yesterday');
+  Check('/lastvisitors yesterday is one day', (Pos('newest first (' + Yesterday + '; at most ', Said) > 0) and
+    (Pos('#' + IntToStr(UpIdx) + ' ', Said) > 0) and (Pos('#' + IntToStr(AIdx) + ' ', Said) = 0));
+  Said := AskList(9, 'lastvisitors', Yesterday);
+  Check('and so is a day by its date', (Pos('#' + IntToStr(UpIdx) + ' ', Said) > 0) and (Pos('#' + IntToStr(AIdx) + ' ', Said) = 0));
+  Check('today is another one', Pos('#' + IntToStr(AIdx) + ' ', AskList(9, 'lastvisitors', 'today')) > 0);
+  Check('a player named like that is asked for in quotes', Pos('No account found for: "today"', Ask(10, 'visits', '"today"', True)) > 0);
+  Said := AskList(9, 'lastvisitors', 'sort:first');
+  Check('sorted by the first visit, that is the date shown', (Pos('sorted by first (all the time kept', Said) > 0) and
+    (Pos('First visit', Said) > 0) and (Pos('| ' + Yesterday, LineWith(Said, '#' + IntToStr(UpIdx) + ' ')) > 0));
+  Check('else the last one', Pos('| ' + Yesterday, LineWith(AskList(9, 'lastvisitors', ''), '#' + IntToStr(UpIdx) + ' ')) = 0);
+  Check('/lastvisits in another order is still about the newest ones',
+    Pos('The newest visits of the server (all the time kept; at most 500), sorted by time...', AskList(8, 'lastvisits', 'sort:time')) > 0);
+  Check('the visits of one account name it', Pos('Visits of #' + IntToStr(UpIdx) + ' up by address, newest first (all the time kept)...',
+    AskList(8, 'uniquevisits', 'up')) > 0);
+  Said := Ask(11, 'visits', 'up sort:name', True);
+  Check('a word that is no sort is told, with those that are',
+    (Pos('Not a sort: name. Use sort: with id, count, time, latest, first.', Said) > 0) and not StartedTask(11));
   Said := Ask(10, 'lastvisits', '', False);
   Check('a player without the reach does not get the list of the server', Pos('for admins', Said) > 0);
   Said := Ask(11, 'visits', 'up', False);
@@ -1259,7 +1416,7 @@ begin
       end;
     Check('every line of the help of a player fits 100 letters', Ok);
     Check('the help ends with the version and its author',
-      (Lines.Count > 0) and (Pos('AntiFake Extended 2.3.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
+      (Lines.Count > 0) and (Pos('AntiFake Extended 2.4.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
   finally Lines.Free; end;
   Check('a player is shown the pages once, with !',
     (Occurs('!af_next', Said) = 1) and (Pos('/af_next', Said) = 0));
@@ -1268,17 +1425,18 @@ begin
   { 2.3.0: one command explained (a player: the own forms only, nothing of the admins), the own days and time, the limits,
     the coverage of the visits, the Steam data, a pair }
   Said := Ask(21, 'af_help', 'visits', False);
-  Check('2.3.0: !af_help visits explains it with its range', (Pos('!visits', Said) > 0) and (Pos('| range ', Said) > 0));
+  Check('2.3.0: !af_help visits explains it with its range', (Pos('!visits', Said) > 0) and (Pos('range = 7d', Said) > 0) and
+    (Pos('Sure = how sure the place is', Said) > 0));
   Said := Ask(22, 'af_help', 'storage', False);
   Check('2.3.0: !af_help of an admin command tells nothing of it', Pos('No help for storage here', Said) > 0);
   Said := Ask(23, 'af_help', 'nosuchcmd', False);
   Check('2.3.0: !af_help of no command', Pos('No AntiFake command nosuchcmd', Said) > 0);
   Said := Ask(24, 'af_days', '30d', False);
   Check('2.3.0: !af_days answers about the own account', (Pos('30 days | began a visit on', Said) > 0) or
-    (Pos('no account here yet', Said) > 0));
+    (Pos('Your account is not ready yet.', Said) > 0));
   Said := Ask(25, 'af_balance', '', False);
   Check('2.3.0: !af_balance', (Pos('| playing ', Said) > 0) or (Pos('No time recorded yet', Said) > 0) or
-    (Pos('no account here yet', Said) > 0));
+    (Pos('Your account is not ready yet.', Said) > 0));
   Said := Ask(1, 'storage', 'retention', True);
   Check('2.3.0: /storage retention names every limit and the state', (Pos('VisitKeepDays', Said) > 0) and
     (Pos('GeoKeepDays', Said) > 0) and (Pos('State', Said) > 0));
@@ -1386,7 +1544,9 @@ begin
     (Pos('Mn Alpha plays on account #' + IntToStr(MnA), Line) > 0) and
     (Pos('#' + IntToStr(MnB) + ' Mn Beta', Line) > 0));
   Line := AdminNotice(2000);
-  Check('with the command to look at it', Pos('multi ' + IntToStr(MnA) + ' to look at it', Line) > 0);
+  Check('with the commands to look at it and to end it, by the number of the account',
+    (Pos('multi #' + IntToStr(MnA) + ' to look at it', Line) > 0) and
+    (Pos('multiset #' + IntToStr(MnA) + ' <id> same|family|ignore', Line) > 0));
   UseIni(['MultiAccountMinLinks = 2']);
   MultiNoticeFn(MnA, PChar('Mn Alpha'));
   Check('MultiAccountMinLinks is heard: one tied account says nothing when it takes two',
@@ -1436,42 +1596,40 @@ begin
   WaitLoad;
 
   { ProfileDays: an account nobody played on for that long is emptied; its number stays and the
-    next new player takes it. afold.dat (the file of afconv) holds seven accounts last played
-    days before these tests were written; it is read from a copy. }
-  if FileExists('afold.dat') then
-  begin
-    SrcF := TFileStream.Create('afold.dat', fmOpenRead or fmShareDenyNone);
-    try
-      DstF := TFileStream.Create('afaudit-old.dat', fmCreate);
-      try
-        DstF.CopyFrom(SrcF, 0);
-      finally DstF.Free; end;
-    finally SrcF.Free; end;
-    UseIni(['ProfileDays = 1', 'JournalSeconds = 0']);
-    StartLoad(PChar(ExpandFileName('afaudit-old.dat'))); WaitLoad;
-    n := ProfileCount();
-    Maint(True);
-    Check('accounts nobody played on for ProfileDays are emptied: ' + StrPas(MaintReport()),
-      (not LoadFailed()) and (n = 7) and (Pos('and 7 unused profiles dropped', StrPas(MaintReport())) > 0) and
-      (ProfileCount() = n) and (BySteam(PChar('S1885850061')) < 0));
-    i := LoginPlayer('After', '', 'HW-AFTER', '47.7.7.7', True);
-    Check('their numbers stay, and the next new player takes the first of them',
-      (i = 0) and (ProfileCount() = n));
-    StartTask(1, 8 {TASK_LIST}, 0, 0, -1, 0, '', False, False, False, False, False);
-    n := 0;
-    while (n < 500) and not TaskDone(1) do begin Sleep(20); Inc(n); end;
-    SelectResult(1);
-    Check('the list of accounts leaves the emptied ones out', ResultCount() = 1);
-    LoadIni(PChar('does-not-exist.ini'));
-    if FileExists('afaudit-old.dat') then DeleteFile('afaudit-old.dat');
-  end
-  else
-    WriteLn('       (afold.dat is not here: ProfileDays was not tried)');
+    next new player takes it }
+  OldDb := ExpandFileName('afaudit-old.dat');
+  if FileExists(OldDb) then DeleteFile(OldDb);
+  UseIni(['ProfileDays = 1', 'JournalSeconds = 0']);
+  StartLoad(PChar(OldDb)); WaitLoad;
+  for i := 1 to 7 do
+    LoginPlayer(PChar('Old ' + IntToStr(i)), PChar('S-OLD-' + IntToStr(i)), PChar('HW-OLD-' + IntToStr(i)),
+      PChar('47.1.1.' + IntToStr(i)), True);
+  StartSave(PChar(OldDb)); WaitSave;
+  AgeFile(OldDb, 10);
+  UseIni(['ProfileDays = 1', 'JournalSeconds = 0', 'Engine = mysq']);
+  StartLoad(PChar(OldDb)); WaitLoad;
+  Maint(True);
+  Check('a run that does not know how this server should work empties nobody: ' + StrPas(MaintReport()),
+    (ProfileCount() = 7) and (Pos('; 0 unused profiles dropped', StrPas(MaintReport())) > 0));
+  UseIni(['ProfileDays = 1', 'JournalSeconds = 0']);
+  Maint(True);
+  Check('accounts nobody played on for ProfileDays are emptied: ' + StrPas(MaintReport()),
+    (not LoadFailed()) and (Pos('and 7 unused profiles dropped', StrPas(MaintReport())) > 0) and
+    (ProfileCount() = 7) and (BySteam(PChar('S-OLD-1')) < 0));
+  i := LoginPlayer('After', '', 'HW-AFTER', '47.7.7.7', True);
+  Check('their numbers stay, and the next new player takes the first of them', (i = 0) and (ProfileCount() = 7));
+  StartTask(1, 8 {TASK_LIST}, 0, 0, -1, 0, '', False, False, False, False, False);
+  n := 0;
+  while (n < 500) and not TaskDone(1) do begin Sleep(20); Inc(n); end;
+  SelectResult(1);
+  Check('the list of accounts leaves the emptied ones out', ResultCount() = 1);
+  LoadIni(PChar('does-not-exist.ini'));
+  DeleteFile(OldDb);
 
   { ---- round 3 of 2026-09-23: /listprofiles in any order, !lastvisitors for the players, names
     that look like the forms, and how long a load takes ---- }
-  StartedTask := TSlotFlag(GetProcedureAddress(Lib, 'Command_Started_Task'));
   ClearOnline := TSelect(GetProcedureAddress(Lib, 'Clear_Online'));
+  ClearResult := TSelect(GetProcedureAddress(Lib, 'Clear_Task_Result'));
   Check('the exports of round 3 are found', Assigned(StartedTask) and Assigned(ClearOnline));
   ClearOnline(7);
   UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60',
@@ -1661,7 +1819,8 @@ begin
   Said := AskAll(20, '!mystatus', '', False);
   Check('!mystatus of a player without /multi says nothing of the accounts tied to theirs',
     (Pos('Account #' + IntToStr(RSchoolA) + ': SchoolA', Said) > 0) and (Pos('SchoolB', Said) = 0) and
-    (Pos('Looks like one person', Said) = 0) and (Pos('share something', Said) = 0));
+    (Pos('Looks like one person', Said) = 0) and (Pos('Tied to other accounts', Said) = 0) and
+    (Pos('share something', Said) = 0));
   Said := AskAll(28, 'statusa', '#' + IntToStr(RSchoolA), True);
   Check('an admin sees them', Pos('SchoolB', Said) > 0);
   UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60',
@@ -1758,6 +1917,328 @@ begin
   Check('the help says how to name a player whose name looks like #1, and the sorts of the list',
     (Pos('a name in double quotes is always a name', Said) > 0) and
     (Pos('/listprofiles [sort] [asc|desc]', Said) > 0) and (Pos('listprofiles sort = id, name', Said) > 0));
+  { a player whose login waits for Steam: on the list without an account, and told what is waited for }
+  SetOnline(19, -1, PChar('Waiter'), PChar('54.0.0.1'), PChar('HW-WAIT'), False);
+  Said := AskAll(28, 'online', '', True);
+  Check('a player who waits for Steam is in /online without an account', Pos(' ... |', LineWith(Said, 'Waiter')) > 0);
+  Check('the own commands say that Steam is waited for',
+    (Pos('Waiting for Steam to confirm your account', AskAll(19, '!mystatus', '', False)) > 0) and
+    (Pos('Waiting for Steam to confirm your account', AskAll(19, '!mynames', '', False)) > 0) and
+    (Pos('Waiting for Steam to confirm your account', AskAll(19, '!af_days', '', False)) > 0) and
+    (Pos('Waiting for Steam to confirm your account', AskAll(19, '!af_balance', '', False)) > 0));
+  ClearOnline(19);
+  Check('and without a place on the list that the account is not ready',
+    (Pos('Your account is not ready yet.', AskAll(19, '!mystatus', '', False)) > 0) and
+    (Pos('Your account is not ready yet.', AskAll(19, '!mynames', '', False)) > 0) and
+    (Pos('Your account is not ready yet.', AskAll(19, '!af_days', '', False)) > 0) and
+    (Pos('Your account is not ready yet.', AskAll(19, '!af_balance', '', False)) > 0));
+
+  { /multiset says why a pair cannot be judged, and a new decision is always the newer one }
+  RGone := LoginPlayer('Gone', '', 'HW-R3-GO', '54.0.0.9', True);
+  SetVerdict(RDelta, RGone, 2, PChar('test'));
+  Rollback(RGone, 'Gone', 'HW-R3-GO', '54.0.0.9', 1 or 4 or 8);
+  Said := AskAll(28, 'multiset', '#1 #999999 same', True);
+  Check('/multiset says there is no such account', Pos('There is no account #999999.', Said) > 0);
+  Said := AskAll(28, 'multiset', '#' + IntToStr(RAlpha) + ' #' + IntToStr(RGone) + ' same', True);
+  Check('/multiset says an account is empty', Pos('Account #' + IntToStr(RGone) + ' is empty.', Said) > 0);
+  Said := AskAll(28, 'multiset', '#' + IntToStr(RDelta) + ' #' + IntToStr(RGone) + ' clear', True);
+  Check('a decision about an account emptied since can be taken back',
+    (Pos('Cleared what was said', Said) > 0) and (StrPas(GetVerdict(RDelta, RGone)) = ''));
+  for n := 1 to 130 do SetVerdict(RDelta, RAlpha, 1 + n mod 2, PChar('test'));
+  Check('a decision is dated after the one it replaces, whatever the clock says',
+    Copy(StrPas(GetVerdict(RDelta, RAlpha)), 8, 16) > FormatDateTime('yyyy-mm-dd hh:nn', Now + 1 / 1440));
+  SetVerdict(RDelta, RAlpha, 0, PChar('test'));
+
+  { the commands the lines tell name the account by its number, also when a nick is that number }
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60']);
+  TiedA := LoginPlayer('Tied One', 'S-TIED-A', 'HW-TIED', '55.0.1.1', True);
+  TiedB := LoginPlayer('Quite Else', 'S-TIED-B', 'HW-TIED', '55.0.2.2', True);
+  TiedC := LoginPlayer(PChar(IntToStr(TiedA)), '', 'HW-TIED-NICK', '55.0.3.3', True);
+  Check('two accounts of one computer and a player whose nick is the number of the first',
+    (TiedA <> TiedB) and (TiedC <> TiedA) and (Pos('|' + IntToStr(TiedB) + ':1:', StrPas(MultiLinks(TiedA, 50))) > 0));
+  Said := AskAll(28, 'multi', IntToStr(TiedA), True);
+  Check('a number alone is a nick for /multi', Pos('Account #' + IntToStr(TiedC) + ' ', Said) > 0);
+  Said := AskAll(28, 'statusa', '#' + IntToStr(TiedA), True);
+  Check('/statusa of a pair the admins hear about: one person, and the command of the whole list',
+    (Pos('Looks like one person with', Said) > 0) and (Pos('multi #' + IntToStr(TiedA) + ' for the whole list', Said) > 0));
+  Said := AskAll(28, 'multi', '#' + IntToStr(TiedA), True);
+  Check('and the hint under /multi names the account the same way',
+    (Pos('Account #' + IntToStr(TiedA) + ' ', Said) > 0) and (Pos('multiset #' + IntToStr(TiedA) + ' <id>', Said) > 0));
+  Said := AskAll(28, 'af_pair', IntToStr(TiedA) + ' ' + IntToStr(TiedB), True);
+  Check('/af_pair takes two numbers as they are', Pos(Format('#%d and #%d: 60/100', [TiedA, TiedB]), Said) > 0);
+  Said := AskAll(28, 'af_pair', '"' + IntToStr(TiedA) + '" #' + IntToStr(TiedB), True);
+  Check('and a number in double quotes as a nick', Pos(Format('#%d and #%d', [TiedC, TiedB]), Said) > 0);
+  AskAll(28, 'multiset', '#' + IntToStr(TiedA) + ' #' + IntToStr(TiedB) + ' family', True);
+  Said := AskAll(28, 'statusa', '#' + IntToStr(TiedA), True);
+  Check('a pair an admin has judged is told with what was said, not as one person',
+    (Pos('Looks like one person', Said) = 0) and (Pos('Tied to other accounts', Said) > 0) and
+    (Pos('): one family', LineWith(Said, 'closest #')) > 0));
+  Said := AskAll(28, 'statusa', '#' + IntToStr(RSchoolA), True);
+  Check('and so is a pair of one address', (Pos('Looks like one person', Said) = 0) and
+    (Pos('Tied to other accounts', Said) > 0));
+
+  { /multi strong lists what the notices tell: here a pair of 60 points on one signal and one of 55
+    on two }
+  StrongA := LoginPlayer('Strong', 'S-STRONG-A', 'HW-STRONG', '55.1.1.1', True);
+  StrongB := LoginPlayer('Weaker Tie', 'S-STRONG-B', 'HW-STRONG', '55.1.2.2', True);
+  StrongC := LoginPlayer('Strong', '', 'HW-STRONG-C', '55.1.1.1', True);
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60',
+    'MultiAccountMinSignals = 2']);
+  Said := AskAll(28, 'multi', 'strong', True);
+  Line := LineWith(Said, '#' + IntToStr(StrongA) + ' | Strong');
+  WriteLn('       ', Line);
+  Check('/multi strong finds the pair with two signals behind a higher one with one',
+    Pos('#' + IntToStr(StrongC) + ' Strong', Line) > 0);
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60']);
+  Said := AskAll(28, 'multi', 'strong', True);
+  Check('the closest pair first', Pos('#' + IntToStr(StrongB) + ' Weaker Tie',
+    LineWith(Said, '#' + IntToStr(StrongA) + ' | Strong')) > 0);
+  SetVerdict(StrongA, StrongB, 2, PChar('test'));
+  Said := AskAll(28, 'multi', 'strong', True);
+  Check('and one an admin has judged behind the others', Pos('#' + IntToStr(StrongC) + ' Strong',
+    LineWith(Said, '#' + IntToStr(StrongA) + ' | Strong')) > 0);
+
+  { names of signs alone: two different ones are not the same name }
+  SignsA := LoginPlayer('***', '', 'HW-SIGNS-A', '55.2.1.1', True);
+  SignsB := LoginPlayer('-=-', '', 'HW-SIGNS-B', '55.2.1.1', True);
+  Check('two different names of signs alone add nothing to a shared address',
+    Pos('|' + IntToStr(SignsB) + ':2:25:1:', StrPas(MultiLinks(SignsA, 50))) > 0);
+
+  { capital Polish letters side by side look like UTF-8 in the code page 1250: a visit keeps them }
+  Letters := True;
+  for n := 0 to High(CAPITALS) do
+  begin
+    i := LoginPlayer(PChar(CAPITALS[n]), '', PChar('HW-CAPS-' + IntToStr(n)), PChar('56.0.0.' + IntToStr(n + 1)), True);
+    VisitNote(i, PChar(CAPITALS[n]), PChar('HW-CAPS-' + IntToStr(n)), PChar('56.0.0.' + IntToStr(n + 1)), 60);
+    if (Pos(' ' + CAPITALS[n] + ' ', AskAll(29, 'visits', '#' + IntToStr(i), True)) = 0) or
+       (Pos(' ' + CAPITALS[n] + ' ', AskAll(29, 'lastvisitors', '', True)) = 0) then Letters := False;
+  end;
+  Check('nicks with capital Polish letters side by side stay as they are in the visits', Letters);
+
+  { two people at one computer: the one without Steam stays on the account without Steam, whoever
+    else played there last, also after the file was read again }
+  HomeA := LoginPlayer('Home', '', 'HW-HOME', '57.0.0.1', True);
+  HomeB := LoginPlayer('Friend', 'S-HOME-B', 'HW-FRIEND', '57.0.0.2', True);
+  LoginPlayer('Friend', 'S-HOME-B', 'HW-HOME', '57.0.0.1', True);
+  Check('a player without Steam keeps the account without Steam',
+    (HomeA <> HomeB) and (LoginPlayer('Home', '', 'HW-HOME', '57.0.0.1', True) = HomeA));
+  LoginPlayer('Friend', 'S-HOME-B', 'HW-HOME', '57.0.0.1', True);
+  StartSave(PChar(R3Db)); WaitSave;
+  StartLoad(PChar(R3Db)); WaitLoad;
+  Check('and after the file was read again', LoginPlayer('Home', '', 'HW-HOME', '57.0.0.1', True) = HomeA);
+  Check('a new Steam account of that computer takes the account without Steam, the next one a new one',
+    (LoginPlayer('Home', 'S-HOME-A', 'HW-HOME', '57.0.0.1', True) = HomeA) and
+    (LoginPlayer('Third', 'S-HOME-C', 'HW-HOME', '57.0.0.1', True) > HomeB));
+  Sleep(40);
+  LoginPlayer('Friend', 'S-HOME-B', 'HW-HOME', '57.0.0.1', True);
+  Check('with Steam accounts alone it is the one that played there last',
+    LoginPlayer('Nobody', '', 'HW-HOME', '57.0.0.1', True) = HomeB);
+
+  { another command while a search runs: both answers come, in this order }
+  RunCmd(27, PChar('multi'), PChar(''), True, PChar('test'));
+  WaitSlot(27);
+  Check('a search is on its way', StartedTask(27));
+  RunCmd(27, PChar('online'), PChar(''), True, PChar('test'));
+  WaitSlot(27);
+  Said := '';
+  for n := 0 to OutCount(27) - 1 do Said := Said + StrPas(OutLine(27, n)) + #10;
+  Check('the second command is answered, and the search is not forgotten',
+    ((Pos('Players on the server', Said) > 0) or (Pos('Nobody is playing', Said) > 0)) and StartedTask(27));
+  n := 0;
+  while (n < 500) and not TaskDone(27) do begin Sleep(10); Inc(n); end;
+  RenderRes(27);
+  WaitSlot(27);
+  Said := '';
+  for n := 0 to OutCount(27) - 1 do Said := Said + StrPas(OutLine(27, n)) + #10;
+  Check('its table comes after that', (Pos('Closest', Said) > 0) and not StartedTask(27));
+  { a result that was cleared is gone whole, and so is the mark of the search }
+  AskAll(27, 'multi', '', True);
+  RunCmd(27, PChar('multi'), PChar(''), True, PChar('test'));
+  WaitSlot(27);
+  ClearResult(27);
+  Said := AskAll(27, 'af_next', '', True);
+  Check('after a clearing the next page says that the result is gone',
+    (Pos('That result is gone, please ask again.', Said) > 0) and (Pos('Closest', Said) = 0) and not StartedTask(27));
+  { a player leaves while the command works: the next one on the slot gets nothing of it }
+  Letters := True;
+  for n := 1 to 200 do
+  begin
+    RunCmd(26, PChar('multi'), PChar(''), True, PChar('test'));
+    if n mod 3 = 0 then Sleep(n mod 7);
+    ClearResult(26);
+    ClearOnline(26);
+    SetOnline(26, RAlpha, PChar('alpha'), PChar('51.0.0.2'), PChar('HW-R3-A'), False);
+    WaitSlot(26);
+    if StartedTask(26) then Letters := False;
+    Said := AskAll(26, 'af_next', '', False);
+    if (Pos('Closest', Said) > 0) or (Pos('That result is gone', Said) = 0) then Letters := False;
+  end;
+  ClearOnline(26);
+  Check('a player who leaves while a command works leaves nothing to the next one on the slot', Letters);
+
+  { the help explains every command by the name it is typed with, in the sign of the one who asks }
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60',
+    'PlayerVisits = all', 'PlayerStatus = all', 'PlayerNames = all', 'PlayerSteam = all', 'PlayerLocate = all',
+    'PlayerVisitsOf = all', 'PlayerProfiles = all', 'PlayerSearch = all', 'PlayerMulti = all']);
+  SetOnline(26, RAlpha, PChar('alpha'), PChar('51.0.0.2'), PChar('HW-R3-A'), False);
+  Letters := True;
+  for n := 0 to High(EVERY_COMMAND) + High(EVERY_FORM) + 1 do
+  begin
+    if n <= High(EVERY_COMMAND) then Line := EVERY_COMMAND[n]
+    else Line := EVERY_FORM[n - High(EVERY_COMMAND) - 1];
+    for i := 0 to 1 do
+    begin
+      if (i = 0) and (Pos(' ' + Line + ' ', ' af_pair afpair multiset setmulti storage afstorage steamstatus ') > 0) then Continue;
+      if i = 0 then Said := AskAll(26, 'af_help', Line, False) else Said := AskAll(27, 'af_help', Line, True);
+      if (Pos(Copy('!/', i + 1, 1) + Line + ' ', Said) <> 1) or (Pos(' | ', Said) = 0) or (Pos('see ', Said) > 0) or
+         (Pos(' ' + Copy('/!', i + 1, 1), Said) > 0) or TooWide(Said, 100) then
+      begin
+        WriteLn('       ', Line, ': ', Said);
+        Letters := False;
+      end;
+    end;
+  end;
+  Check('/af_help explains every command and every form, by the name that is typed', Letters);
+  Check('and a player who may ask only about themselves gets no form of it',
+    Pos('No help for visitsp here', AskSelf(26, 'af_help', 'visitsp')) > 0);
+
+  { a list, its pages and its hints carry the sign that works for the one who asked }
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60', 'ResultsPerPage = 5']);
+  Said := AskAll(26, '!lastvisitors', '', False);
+  Check('the pages of a list of a player are told with !', (Pos('!af_next', Said) > 0) and (Pos('/af_', Said) = 0));
+  Said := AskAll(27, 'lastvisitors', '', True);
+  Check('those of an admin with /', (Pos('/af_next', Said) > 0) and (Pos('!af_', Said) = 0));
+  Said := AskAll(27, '!lastvisitors', '', True);
+  Check('and with ! when the list was asked for in the chat', (Pos('!af_next', Said) > 0) and (Pos('/af_', Said) = 0));
+  Said := AskAll(26, 'mystatus', '', False);
+  Check('a player who may not ask /multi is not sent to it', Pos('multi #', Said) = 0);
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60', 'ResultsPerPage = 5',
+    'PublicCommands = 0', 'PlayerCommands = 1']);
+  Said := AskAll(26, 'lastvisitors', '', False);
+  Check('without the ! commands a player is told the / ones', (Pos('/af_next', Said) > 0) and (Pos('!af_', Said) = 0));
+  Said := AskAll(26, 'antifake', '', False);
+  Check('in the help as well', (Pos('/mystatus', Said) > 0) and (Pos('!mystatus', Said) = 0));
+
+  { a nick nobody has any more }
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60']);
+  i := LoginPlayer('Quondam Nick', '', 'HW-QUONDAM', '58.0.0.1', True);
+  LoginPlayer('Hodie', '', 'HW-QUONDAM', '58.0.0.1', True);
+  Said := AskAll(27, 'statusa', 'Quondam Nick', True);
+  Check('an older name is not found, and the answer says what finds it',
+    (Pos('No account found for: Quondam Nick', Said) > 0) and (Pos('/searchall Quondam Nick looks through', Said) > 0) and
+    (Pos('| Hodie', AskAll(27, 'searchall', 'Quondam Nick', True)) > 0));
+  Check('nor by the other commands that take a name',
+    (Pos('/searchall Quondam Nick looks', AskAll(27, 'multi', 'Quondam Nick', True)) > 0) and
+    (Pos('/searchall Quondam Nick looks', AskAll(27, 'checkp', 'n Quondam Nick', True)) > 0) and
+    (Pos('/searchall Quondam Nick looks', AskAll(27, 'showlocate', 'n Quondam Nick', True)) > 0));
+  Check('a number has no older names', Pos('searchall', AskAll(27, 'statusa', '#999999', True)) = 0);
+  LoginPlayer('Vulpine Foxhunter', '', 'HW-FOX', '58.0.0.2', True);
+  LoginPlayer('Fox', '', 'HW-FOX', '58.0.0.2', True);
+  LoginPlayer('Fox', '', 'HW-FOX', '58.0.0.2', True);
+  LoginPlayer('Renard', '', 'HW-FOX', '58.0.0.2', True);
+  Said := AskAll(27, 'searchall', 'fox', True);
+  Check('/searchall shows the name it found, the closest one', (Pos('| Name found ', Said) > 0) and
+    (Pos('| Fox  ', LineWith(Said, '| Renard ')) > 0));
+  Said := AskAll(27, 'privacy', 'n Renard count', True);
+  Check('the rows of /privacy are numbered from 1 in any order', (RowsInOrder(Said, 1, True) = 3) and (Pos(#10 + '  1 | Fox ', Said) > 0) and
+    (Pos(#10 + '  0 | ', Said) = 0));
+
+  { two pairs: the one that looks less like one person has the lower numbers }
+  LoginPlayer('Weakling', 'S-R3-W1', 'HW-R3-W1', '59.0.0.1', True);
+  LoginPlayer('Stranger', 'S-R3-W2', 'HW-R3-W2', '59.0.0.1', True);
+  LoginPlayer('Zwilling', 'S-R3-W3', 'HW-R3-W3', '59.0.0.2', True);
+  LoginPlayer('Zwilling2', 'S-R3-W4', 'HW-R3-W4', '59.0.0.2', True);
+  LoginPlayer('Zwilling2', 'S-R3-W4', 'HW-R3-W3', '59.0.0.2', True);
+  Said := AskAll(27, 'multi', '', True);
+  Check('/multi puts the closest pairs first, and says what the score is', (RowsInOrder(Said, 5, False) >= 4) and
+    (RowsInOrder(Said, 2, True) = 0) and (Pos('Score = points of 100', Said) > 0));
+  Check('/multi id goes by the number of the account', RowsInOrder(AskAll(27, 'multi', 'id', True), 2, True) >= 4);
+  Check('/multi id- the other way', RowsInOrder(AskAll(27, 'multi', 'id-', True), 2, False) >= 4);
+  Check('/multi strong puts the closest first as well', RowsInOrder(AskAll(27, 'multi', 'strong', True), 5, False) >= 2);
+
+  { a visit on each of the last eight days: seven days of the calendar have seven of them }
+  for n := 7 downto 0 do
+    if n = 7 then VisitNote(RAlpha, PChar('alpha'), PChar('HW-R3-A'), PChar('61.0.0.7'), 7 * 86400 - 60)
+    else VisitNote(RAlpha, PChar('alpha'), PChar('HW-R3-A'), PChar(AnsiString('61.0.0.' + IntToStr(n))), n * 86400 + 5);
+  Said := AskAll(26, '!af_days', '7d', False);
+  Check('seven days are seven days', Pos('7 days | began a visit on 7 of them', Said) > 0);
+  Check('the console is told that it has no account', Pos('The console has no account of its own.', AskAll(33, 'af_days', '', True)) > 0);
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60', 'ResultsPerPage = 5']);
+  Said := AskAll(26, '!visits', '', False);
+  Check('what the words of a list of visits mean stands under its first page', Occurs('Sure = how sure the place is', Said) = 1);
+  Check('and not under the others', Pos('Sure = ', AskAll(26, '!af_next', '', False)) = 0);
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60']);
+  Check('a player who meant the days hears that too', Pos('7d means the last 7 days.', AskAll(26, '!visits', '7', False)) > 0);
+
+  { a player who may ask only about themselves is refused by every command that takes a name }
+  Letters := True;
+  for n := 0 to High(OWN_COMMANDS) do
+    if Pos('ask only about yourself: !' + OWN_COMMANDS[n] + ' without a name', AskAll(26, '!' + OWN_COMMANDS[n], 'Hodie', False)) = 0 then
+    begin
+      WriteLn('       not refused: ', OWN_COMMANDS[n]);
+      Letters := False;
+    end;
+  Check('a player who names somebody is told so, not shown their own data', Letters);
+  Check('also with a form, by the name that was typed',
+    Pos('!af_status without a name', AskAll(26, '!af_statusid', '3', False)) > 0);
+  Check('the own answers stay', (Pos('Account #' + IntToStr(RAlpha) + ': ', AskAll(26, '!mystatus', 'Hodie', False)) > 0) and
+    (Pos('Account #' + IntToStr(RAlpha) + ': ', AskAll(26, '!af_status', '', False)) > 0));
+  ClearOnline(26);
+
+  { the file of the database is held by another program, for a moment and for good }
+  AdminWarning := TReport(GetProcedureAddress(Lib, 'Admin_Warning'));
+  Check('nothing waits for an admin', StrPas(AdminWarning()) = '');
+  i := ProfileCount();
+  StartSave(PChar(R3Db)); WaitSave;
+  Held := TFileStream.Create(R3Db, fmOpenRead or fmShareExclusive);
+  StartLoad(PChar(R3Db));
+  Sleep(700);
+  Held.Free;
+  WaitLoad;
+  Check('a database file held for a moment is read all the same', (not LoadFailed()) and (ProfileCount() = i));
+  Held := TFileStream.Create(R3Db, fmOpenRead or fmShareExclusive);
+  try
+    StartLoad(PChar(R3Db)); WaitLoad;
+    WriteLn('       ', StrPas(LoadNote()));
+    Check('one that stays held could not be read, and the note has the reason of the system',
+      LoadFailed() and (Pos('the file could not be opened (', StrPas(LoadNote())) = 1) and
+      (Length(StrPas(LoadNote())) > 45) and (Pos('last good copy', StrPas(LoadNote())) = 0));
+    Said := StrPas(AdminWarning());
+    Check('the admins are warned in one line', (Pos('could not read its database', Said) > 0) and (Length(Said) <= 100));
+    Said := AskAll(27, 'statusa', 'Hodie', True);
+    Check('nobody is "not found" when there is no database', (Pos('could not be read', Said) > 0) and
+      (Pos('No account found', Said) = 0));
+    Check('a player hears it too', Pos('AntiFake has no database right now', AskAll(26, '!mystatus', '', False)) > 0);
+    Said := AskAll(27, 'storage', '', True);
+    Check('/storage works, with the reason to its end', (Pos('the file could not be opened (', Said) > 0) and
+      (Pos('until the next start', Said) > 0) and not TooWide(Said, 100));
+    Check('and so does the help', Pos('/storage restore', AskAll(27, 'antifake', '', True)) > 0);
+  finally Held.Free; end;
+  with TFileStream.Create('broken.dat', fmCreate) do Free;
+  StartLoad(PChar('broken.dat')); WaitLoad;
+  Check('a file whose content is broken has the advice to take a copy', LoadFailed() and
+    (Pos('take the last good copy (broken.dat.bak', StrPas(LoadNote())) > 0));
+  DeleteFile('broken.dat');
+  StartLoad(PChar(R3Db)); WaitLoad;
+  Check('and everything answers again', (not LoadFailed()) and (ProfileCount() = i) and (StrPas(AdminWarning()) = '') and
+    (Pos('Account #', AskAll(27, 'statusa', 'Hodie', True)) > 0));
+  { a copy put back stops the writes, not the answers }
+  Said := AskAll(27, 'storage', 'restore', True);
+  Check('/storage restore alone says how a copy is named', Pos('storage restore <name from', Said) > 0);
+  Said := AskAll(27, 'storage', 'backup', True);
+  Check('a word /storage does not know is told', (Pos('Not a /storage word: backup', Said) > 0) and (Pos('State', Said) > 0));
+  UseIni(['Engine = mysqll']);
+  Said := StrPas(AdminWarning());
+  Check('a mistake in settings.ini waits for an admin too', (Pos('settings.ini: Engine = mysqll', Said) = 1) and (Length(Said) <= 100));
+  UseIni(['AddressDays = many']);
+  Said := StrPas(AdminWarning());
+  Check('and so does a limit without a valid value', (Pos('nothing is cut', Said) > 0) and (Length(Said) <= 100));
+  { what went wrong with Steam (the curl that is not there, above) is long as well, and its end says what }
+  UseIni(['SteamApiKey = 0000000000000000000000000000TEST']);
+  Said := AskAll(27, 'steamstatus', '', True);
+  Check('/steamstatus shows a long problem to its end', (Pos('aftest-no-such-curl-anywhere.exe)', Said) > 0) and not TooWide(Said, 100));
+  UseIni(['CommandCooldownSeconds = 0', 'HeavyCooldownSeconds = 0', 'MaxListsPerSecond = 60']);
+
   { AFW-11: a control character (an escape sequence of a terminal) in a log line is written as ?,
     so whoever reads the log with cat or tail sees no lines painted over }
   LogLine := TPathProc(GetProcedureAddress(Lib, 'Log_Line'));
@@ -1780,6 +2261,54 @@ begin
   end;
   Check('a control character of a log line is written as ? (no escape sequence in antifake.log)',
     (Pos(LogMark + ' x?[2K?y', LogText) > 0) and (Pos(#27, LogText) = 0));
+
+  { the months of the log: the file of the last one gets a name of its own, once }
+  UseIni(['LogKeepDays = 0']);
+  LogPath := 'logs' + DirectorySeparator + 'antifake' + DirectorySeparator;
+  OldLog := LogPath + 'antifake-' + FormatDateTime('yyyy-mm', IncMonth(Now, -1)) + '.log';
+  DeleteFile(OldLog);
+  LogLine(PChar(LogMark + ' before'));
+  Check('the log is written', LogGets(LogPath + 'antifake.log', LogMark + ' before'));
+  FileSetDate(LogPath + 'antifake.log', DateTimeToFileDate(IncMonth(Now, -1)));
+  LogLine(PChar(LogMark + ' after'));
+  Check('a line of a new month begins a new file', LogGets(LogPath + 'antifake.log', LogMark + ' after') and
+    not LogHas(LogPath + 'antifake.log', LogMark + ' before') and LogHas(OldLog, LogMark + ' before'));
+  FileSetDate(LogPath + 'antifake.log', DateTimeToFileDate(IncMonth(Now, -1)));
+  LogLine(PChar(LogMark + ' same'));
+  Check('and never takes the place of a file that is there', LogGets(LogPath + 'antifake.log', LogMark + ' same') and
+    LogHas(LogPath + 'antifake.log', LogMark + ' after') and LogHas(OldLog, LogMark + ' before') and
+    not LogHas(OldLog, LogMark + ' after'));
+
+  { and how long they are kept }
+  LogOut := LogPath + 'antifake-' + FormatDateTime('yyyy-mm', IncMonth(Now, -14)) + '.log';
+  LogIn := LogPath + 'antifake-' + FormatDateTime('yyyy-mm', IncMonth(Now, -11)) + '.log';
+  TFileStream.Create(LogOut, fmCreate).Free;
+  TFileStream.Create(LogIn, fmCreate).Free;
+  TFileStream.Create(LogPath + 'antifake-foo.log', fmCreate).Free;
+  TFileStream.Create(LogPath + 'antifake-2001-1a.log', fmCreate).Free;
+  LogLine(PChar(LogMark + ' keep all'));
+  Check('without LogKeepDays every month stays', LogGets(LogPath + 'antifake.log', LogMark + ' keep all') and FileExists(LogOut));
+  UseIni(['LogKeepDays = abc']);
+  LogLine(PChar(LogMark + ' keep abc'));
+  Check('nor does a value that is no number delete one', (SettingInt(PChar('logkeepdays')) = 0) and
+    LogGets(LogPath + 'antifake.log', LogMark + ' keep abc') and FileExists(LogOut));
+  UseIni(['LogKeepDays = 365']);
+  LogLine(PChar(LogMark + ' keep 365'));
+  Check('LogKeepDays deletes the months that ended longer ago, and the log says which',
+    LogGets(LogPath + 'antifake.log', 'deleted ' + ExtractFileName(LogOut)) and not FileExists(LogOut));
+  Check('and nothing else', FileExists(LogIn) and FileExists(OldLog) and FileExists(LogPath + 'antifake-foo.log') and
+    FileExists(LogPath + 'antifake-2001-1a.log'));
+  DeleteFile(LogIn);
+  DeleteFile(OldLog);
+  DeleteFile(LogPath + 'antifake-foo.log');
+  DeleteFile(LogPath + 'antifake-2001-1a.log');
+
+  { a reader that holds the log for a moment costs no line }
+  Held := TFileStream.Create(LogPath + 'antifake.log', fmOpenRead or fmShareDenyWrite);
+  LogLine(PChar(LogMark + ' held'));
+  Sleep(400);
+  Held.Free;
+  Check('a line written while a reader holds the log is not lost', LogGets(LogPath + 'antifake.log', LogMark + ' held'));
 
   LoadIni(PChar('does-not-exist.ini'));
   if FileExists(R3Db) then DeleteFile(R3Db);

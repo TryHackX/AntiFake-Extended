@@ -101,6 +101,34 @@ begin
   finally LeaveCriticalSection(OnlineCS); end;
 end;
 
+{ why the player of a slot has no account to answer about: the script puts a player whose login
+  waits for Steam on the list without one }
+function NotReadyText(Slot: Integer): string;
+var
+  Row: TOnlineRow;
+begin
+  Row := OnlineRow(Slot);
+  if Slot = CONSOLE_SLOT then
+    Result := 'The console has no account of its own.'
+  else if Row.Here and (Row.Profile < 0) then
+    Result := 'Waiting for Steam to confirm your account, try again in a moment.'
+  else
+    Result := 'Your account is not ready yet.';
+end;
+
+{ The sign of the commands in an answer: "!" for one typed with it in the chat, "/" for an admin and
+  the console, and "!" for any other player - "/" only where the ! commands are off. }
+function SignOf(Chat, IsAdmin: Boolean): Char;
+begin
+  if Chat or (Settings.PublicCommands and not IsAdmin) then Result := '!' else Result := '/';
+end;
+
+{ the sign for the slot, as its last command left it: a list is drawn later, by another worker }
+function PrefixFor(Slot: Integer): string;
+begin
+  if ViewerSign[Slot] = '!' then Result := '!' else Result := '/';
+end;
+
 { ---------------- small helpers ---------------- }
 
 { every padded cell and every frame of every table comes through here: the text is made at its
@@ -231,6 +259,30 @@ begin
   if Result = '' then Result := '-';
 end;
 
+const
+  { what the short words of the visit lists mean: one line under the first page and in the help of
+    their commands }
+  FLAGS_LEGEND = 'no-geo = place unknown; new-ip, new-pc = new to the account';
+  VISITS_LEGEND = 'Sure = how sure the place is; ' + FLAGS_LEGEND;
+
+{ the same for the points of /multi }
+function ScoreLegend: string;
+begin
+  Result := 'Score = points of 100 (signals that agree); a report needs ' + IntToStr(Settings.MultiReportScore) + ' points';
+  if Settings.MultiMinSignals > 1 then
+    Result := Result + ' and ' + IntToStr(Settings.MultiMinSignals) + ' signals';
+end;
+
+{ how a time is said, with two days of the last weeks for an example }
+function RangeLegend: string;
+var
+  Day: string;
+begin
+  Day := FormatDateTime('yyyy-mm-dd', Date - 20);
+  Result := 'range = 7d, 30d, all, today, yesterday, a day (' + Day + ') or two (' + Day + '..' +
+    FormatDateTime('yyyy-mm-dd', Date) + ')';
+end;
+
 function VerdictText(V: Integer): string;
 begin
   case V of
@@ -313,6 +365,34 @@ end;
 procedure SaySection(Slot: Integer; const Title: string);
 begin
   Say(Slot, CLR_WARN, Frame(Title, '-', VIEW_WIDTH));
+end;
+
+{ a long text behind a label: the words that do not fit go on under it, not under the label }
+procedure SayLabelled(Slot, Color: Integer; const Lab: string; LabWidth: Integer; const Text: string);
+var
+  Rest, Line, Head: string;
+  Room, Cut: Integer;
+begin
+  Head := Pad(Lab, LabWidth, 0) + ': ';
+  Room := VIEW_WIDTH - Length(Head);
+  Rest := Text;
+  repeat
+    if Length(Rest) <= Room then
+    begin
+      Line := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Cut := Room + 1;
+      while (Cut > 1) and (Rest[Cut] <> ' ') do Dec(Cut);
+      if Cut <= 1 then Cut := Room + 1;
+      Line := Copy(Rest, 1, Cut - 1);
+      Rest := TrimLeft(Copy(Rest, Cut, MaxInt));
+    end;
+    Say(Slot, Color, Head + Line);
+    Head := StringOfChar(' ', Length(Head));
+  until Rest = '';
 end;
 
 procedure SayRule(Slot: Integer);

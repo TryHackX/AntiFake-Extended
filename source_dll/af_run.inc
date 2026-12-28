@@ -16,53 +16,58 @@ begin
   Result := Pos(' ' + Cmd + ' ', List) > 0;
 end;
 
-{ start a search and tell the script the answer comes later; a search of this slot that is
-  still running keeps its turn, and the player hears so instead of getting its old answer }
+{ Start a search and tell the script the answer comes later; a search of this slot that is
+  still running keeps its turn, and the player hears so instead of getting its old answer. The mark
+  for the script goes up before the start and comes down only when nothing was started: put up after
+  it, it stayed behind a Clear_Task_Result that came in between, and the next player on the slot
+  waited for nothing. When the one who asked has left, nothing is said: somebody else would read it. }
 function StartTaskFor(Slot, TaskType, Kind, SortMethod, Target, MaxResults: Integer;
   const Phrase: string; SearchAll, Partial, FFirst, FLast, FAll: Boolean): Integer;
+var
+  Got: Integer;
 begin
-  ViewPage[Slot] := 1;
-  if not StartSearch(Slot, TaskType, Kind, SortMethod, Target, MaxResults, Phrase,
-    SearchAll, Partial, FFirst, FLast, FAll) then
-  begin
-    if ShuttingDown then
-      Say(Slot, CLR_WARN, 'The server is shutting down.')
-    else
-      Say(Slot, CLR_WARN, 'Your last search is still running; ask again when it has answered.');
-    Result := CMD_ANSWERED;
-    Exit;
+  Result := CMD_ANSWERED;
+  MarkStartedTask(Slot, True);
+  try
+    Got := StartSearch(Slot, TaskType, Kind, SortMethod, Target, MaxResults, Phrase,
+      SearchAll, Partial, FFirst, FLast, FAll, CmdGen[Slot]);
+  except
+    MarkStartedTask(Slot, False);
+    raise;
   end;
+  if (Got = SEARCH_GONE) or (Got = SEARCH_STOPPING) then MarkStartedTask(Slot, False);
+  if Got = SEARCH_STOPPING then
+    Say(Slot, CLR_WARN, 'The server is shutting down.')
+  else if Got = SEARCH_BUSY then
+    Say(Slot, CLR_WARN, 'Your last search is still running; ask again when it has answered.');
+  if Got <> SEARCH_STARTED then Exit;
   { how its table is to be drawn goes with this search }
+  ViewPage[Slot] := 1;
   BindView(Slot);
-  CmdStartedTask[Slot] := True;
   Result := CMD_TASK;
 end;
 
-{ ServerWide: /lastvisits and /lastvisitors - the newest visits of everybody, or one row per
-  account, at most LastVisitsRows rows. A player named after them gets that player's visits.
-  Simple: the list of visitors without addresses and places (!lastvisitors); a player gets no
-  filter of it either - which of them came through a VPN is a place too. }
-{ AF-21: True (and the asker is told how) when the time of a visit list is said wrong; it used
-  to be taken as the whole history. Text is the time it covers, for the announcing line. }
+{ True, and the asker hears how a time is said, when the one of a visit list is wrong. Text is the
+  time it covers, for the line above the list. }
 function VisitRangeBad(Slot: Integer; const Phrase: string; out Text: string): Boolean;
 var
   F, T: Double;
 begin
   ParseVisitRange(Phrase, F, T, Result);
   Text := VisitRangeText(F, T);
-  if Result then
-  begin
-    Say(Slot, CLR_WARN, 'No such time: 7d, 30d, all or two days in order, for example 2026-09-01..2026-09-20');
-    Say(Slot, CLR_DATA, 'The last day counts whole.');
-  end;
+  if Result then SayNoSuchTime(Slot, LastTimeWord(Phrase));
 end;
 
+{ ServerWide: /lastvisits and /lastvisitors - the newest visits of everybody, or one row per
+  account, at most LastVisitsRows rows. A player named after them gets that player's visits.
+  Simple: the list of visitors without addresses and places (!lastvisitors); a player gets no
+  filter of it either - which of them came through a VPN is a place too. }
 function RunVisits(Slot: Integer; const Params: string; IsAdmin: Boolean;
   Unique, StatsOnly, ServerWide, Simple: Boolean): Integer;
 var
   W: TStringList;
   i, Idx, Kind, Sort, TaskType, Rows: Integer;
-  Target, Range, Word1, Why: string;
+  Target, Range, Word1, Order, Why: string;
   Masked, Clean, ByCountry: Boolean;
 begin
   Result := CMD_ANSWERED;
@@ -76,6 +81,7 @@ begin
     Clean := False;
     ByCountry := False;
     Sort := SORT_LATEST_DOWN;
+    Order := 'newest first';
     for i := 0 to W.Count - 1 do
     begin
       Word1 := LowerCase(W[i]);
@@ -88,10 +94,16 @@ begin
       else if Word1 = 'byname' then Continue
       else if Pos('sort:', Word1) = 1 then
       begin
-        Kind := ParseSortWord(Copy(Word1, 6, Length(Word1)));
-        if Kind >= 0 then Sort := Kind;
+        Delete(Word1, 1, 5);
+        Sort := ParseSortWord(Word1);
+        if Sort < 0 then
+        begin
+          Say(Slot, CLR_WARN, 'Not a sort: ' + ShownText(Word1) + '. Use sort: with ' + SORT_WORDS + '.');
+          Exit;
+        end;
+        if Sort = SORT_LATEST_DOWN then Order := 'newest first' else Order := 'sorted by ' + Word1;
       end
-      else if IsVisitKeyword(Word1) then Range := Word1
+      else if IsTimeWord(Word1) then Range := Word1
       else
       begin
         { every other word is a part of the name ("zz two" was "zz"), and a name in double
@@ -101,13 +113,20 @@ begin
       end;
     end;
     if VisitRangeBad(Slot, Range, Why) then Exit;
+    NextView[Slot].ByFirst := (Sort = SORT_FIRST_UP) or (Sort = SORT_FIRST_DOWN);
 
     Rows := 0;
     if StatsOnly then
     begin
+      if Target <> '' then
+      begin
+        SayNoSuchTime(Slot, Target);
+        Exit;
+      end;
       Idx := -1;
       TaskType := TASK_VISIT_STATS;
       Kind := 0;
+      Say(Slot, CLR_INFO, 'The visits of the server by country (' + Why + ')...');
     end
     else if ServerWide and (Target = '') then
     begin
@@ -126,24 +145,30 @@ begin
             Clean := False;
           end;
         end;
-        Say(Slot, CLR_INFO, 'Who came to the server, newest first (at most ' + IntToStr(Rows) + ')...');
+        Say(Slot, CLR_INFO, 'Who came to the server, ' + Order + ' (' + Why + '; at most ' + IntToStr(Rows) + ')...');
       end
       else
       begin
         TaskType := TASK_VISITS;
         Kind := 0;
-        Say(Slot, CLR_INFO, 'The newest visits of the server (at most ' + IntToStr(Rows) + ')...');
+        { another order is that of the newest ones: they are chosen first }
+        if Sort = SORT_LATEST_DOWN then Order := '' else Order := ', ' + Order;
+        Say(Slot, CLR_INFO, 'The newest visits of the server (' + Why + '; at most ' + IntToStr(Rows) + ')' + Order + '...');
       end;
     end
     else
     begin
-      if not TargetOf(Slot, Target, IsAdmin, Idx, Why) then
+      if not TargetOf(Slot, Target, Idx) then
       begin
-        Say(Slot, CLR_WARN, Why);
+        SayDaysHint(Slot, Target);
         Exit;
       end;
       if Unique then TaskType := TASK_UNIQUE_VISITS else TaskType := TASK_VISITS;
       if ByCountry then Kind := 1 else Kind := 0;
+      Word1 := '';
+      if Unique and ByCountry then Word1 := ' by country' else if Unique then Word1 := ' by address';
+      Say(Slot, CLR_INFO, 'Visits of #' + IntToStr(Idx) + ' ' + GetProfileActiveNameSafe(Idx) + Word1 + ', ' + Order +
+          ' (' + Why + ')...');
     end;
     Result := StartTaskFor(Slot, TaskType, Kind, Sort, Idx, Rows, Range,
       False, False, Masked, Clean, False);
@@ -184,7 +209,7 @@ begin
   begin
     Say(Slot, CLR_INFO, 'Accounts worth a look (' + IntToStr(Settings.MultiReportScore) +
         ' points or more)...');
-    Result := StartTaskFor(Slot, TASK_MULTI, 1, SORT_ID_UP, -1, 0, '',
+    Result := StartTaskFor(Slot, TASK_MULTI, 1, SORT_CLOSEST, -1, 0, '',
       False, False, False, False, False);
     Exit;
   end;
@@ -201,14 +226,14 @@ begin
     Idx := ResolveProfileFor(Slot, Rest);
     if Idx < 0 then
     begin
-      Say(Slot, CLR_ERROR, 'No account found for: ' + ShownText(Rest));
+      SayNoAccount(Slot, Rest);
       Exit;
     end;
     ViewMultiOf(Slot, Idx);
     Exit;
   end;
   Say(Slot, CLR_INFO, 'Looking for accounts that share a computer or an address...');
-  Result := StartTaskFor(Slot, TASK_MULTI, 0, SORT_ID_UP, -1, 0, '',
+  Result := StartTaskFor(Slot, TASK_MULTI, 0, SORT_CLOSEST, -1, 0, '',
     False, False, False, False, False);
 end;
 
@@ -216,7 +241,7 @@ function RunMultiSet(Slot: Integer; const Params, Who: string): Integer;
 var
   W: TStringList;
   A, B, V: Integer;
-  Word3: string;
+  Word3, Why: string;
 begin
   Result := CMD_ANSWERED;
   W := TStringList.Create;
@@ -244,15 +269,16 @@ begin
       Say(Slot, CLR_WARN, 'Two different account numbers, please.');
       Exit;
     end;
-    if Set_Multi_Verdict(A, B, V, PChar(Who)) then
-    begin
-      if V = VERDICT_NONE then
-        Say(Slot, CLR_INFO, 'Cleared what was said about #' + IntToStr(A) + ' and #' + IntToStr(B) + '.')
-      else
-        Say(Slot, CLR_INFO, '#' + IntToStr(A) + ' and #' + IntToStr(B) + ': ' + VerdictText(V) + '.');
-    end
+    LockProfiles;
+    try
+      Why := DecideVerdict(A, B, V, Who);
+    finally UnlockProfiles; end;
+    if Why <> '' then
+      Say(Slot, CLR_ERROR, Why)
+    else if V = VERDICT_NONE then
+      Say(Slot, CLR_INFO, 'Cleared what was said about #' + IntToStr(A) + ' and #' + IntToStr(B) + '.')
     else
-      Say(Slot, CLR_ERROR, 'That pair could not be written down.');
+      Say(Slot, CLR_INFO, '#' + IntToStr(A) + ' and #' + IntToStr(B) + ': ' + VerdictText(V) + '.');
   finally W.Free; end;
 end;
 
@@ -270,7 +296,7 @@ begin
     if W.Count = 0 then
     begin
       Say(Slot, CLR_INFO, '=== Fuzzy name search ===');
-      Say(Slot, CLR_MAIN, 'Usage: ' + CMD_PREFIX + 'smartsearch [lev|jaro|token] [min %] [all|actual] <name>');
+      SayUsage(Slot, 'smartsearch');
       Say(Slot, CLR_DATA, '  lev   - typos and changed letters (the default)');
       Say(Slot, CLR_DATA, '  jaro  - short names and common beginnings');
       Say(Slot, CLR_DATA, '  token - the same words in another order');
@@ -406,7 +432,11 @@ begin
   Idx := -1;
   OutClear(Slot);
   Result := CMD_ANSWERED;
-  if (Slot >= 0) and (Slot <= MAX_SLOTS) then ViewerAdmin[Slot] := IsAdmin;
+  if (Slot >= 0) and (Slot <= MAX_SLOTS) then
+  begin
+    ViewerAdmin[Slot] := IsAdmin;
+    ViewerSign[Slot] := SignOf(Chat, IsAdmin);
+  end;
   ClearNextView(Slot);
 
   { ---- the pages of the last list ---- }
@@ -460,7 +490,7 @@ begin
   if C = 'search' then
   begin
     Rest := UnquotedText(P);
-    if Rest = '' then begin Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'af_search <name>'); Exit; end;
+    if Rest = '' then begin SayUsage(Slot, C); Exit; end;
     Say(Slot, CLR_INFO, 'Looking for ' + Rest + '...');
     Result := StartTaskFor(Slot, TASK_SEARCH, 0, SORT_ID_UP, -1, 0, Rest, False, True,
       False, False, False);
@@ -469,7 +499,7 @@ begin
   if C = 'searchall' then
   begin
     Rest := UnquotedText(P);
-    if Rest = '' then begin Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'searchall <name>'); Exit; end;
+    if Rest = '' then begin SayUsage(Slot, C); Exit; end;
     Say(Slot, CLR_INFO, 'Looking for ' + Rest + ' in every name ever used...');
     Result := StartTaskFor(Slot, TASK_SEARCHID, 0, SORT_ID_UP, -1, 0, Rest, True, True,
       False, False, False);
@@ -483,11 +513,7 @@ begin
   if (C = 'statusa') or (C = 'status') or (C = 'mystatus') then
   begin
     if C = 'mystatus' then P := '';
-    if not TargetOf(Slot, P, IsAdmin, Idx, Why) then
-    begin
-      Say(Slot, CLR_WARN, Why);
-      Exit;
-    end;
+    if not TargetOf(Slot, P, Idx) then Exit;
     { the ties of an account are what /multi says: PlayerMulti decides who sees them, not
       PlayerStatus (a player saw the accounts of strangers from the same school address) }
     if IsAdmin then Ties := STATUS_TIES_ALL
@@ -510,7 +536,7 @@ begin
       Idx := OnlineProfileOf(Slot);
       if Idx < 0 then
       begin
-        Say(Slot, CLR_WARN, 'Your account is not ready yet.');
+        Say(Slot, CLR_WARN, NotReadyText(Slot));
         Exit;
       end;
     end
@@ -521,7 +547,7 @@ begin
         SplitWords(P, W);
         if W.Count < 1 then
         begin
-          Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + C + ' <n|s|h|i> <name/#id> [sort]');
+          SayUsage(Slot, C);
           Exit;
         end;
         Kind := ParseKindLetter(W[0]);
@@ -548,11 +574,7 @@ begin
           Rest := Rest + W[k];
         end;
       finally W.Free; end;
-      if not TargetOf(Slot, Rest, IsAdmin, Idx, Why) then
-      begin
-        Say(Slot, CLR_WARN, Why);
-        Exit;
-      end;
+      if not TargetOf(Slot, Rest, Idx) then Exit;
     end;
     if C = 'privacyall' then q := TASK_PRIVACYID else q := TASK_PRIVACY;
     Result := StartTaskFor(Slot, q, Kind, Sort, Idx, 200, '', False, False,
@@ -566,7 +588,7 @@ begin
       SplitWords(P, W);
       if W.Count < 2 then
       begin
-        Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'checkd <n|s|h|i> <value>');
+        SayUsage(Slot, C);
         Exit;
       end;
       Kind := ParseKindLetter(W[0]);
@@ -580,7 +602,7 @@ begin
     finally W.Free; end;
     if Rest = '' then
     begin
-      Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'checkd <n|s|h|i> <value>');
+      SayUsage(Slot, C);
       Exit;
     end;
     Say(Slot, CLR_INFO, 'Looking for that ' + LowerCase(KindName(Kind)) + '...');
@@ -595,7 +617,7 @@ begin
       SplitWords(P, W);
       if W.Count < 2 then
       begin
-        Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'checkp <n|s|h|i> <name/#id>');
+        SayUsage(Slot, C);
         Exit;
       end;
       Kind := ParseKindLetter(W[0]);
@@ -611,7 +633,7 @@ begin
     Idx := ResolveProfileFor(Slot, Rest);
     if Idx < 0 then
     begin
-      Say(Slot, CLR_ERROR, 'No account found for: ' + ShownText(Rest));
+      SayNoAccount(Slot, Rest);
       Exit;
     end;
     Say(Slot, CLR_INFO, 'Comparing account #' + IntToStr(Idx) + ' with the others...');
@@ -627,9 +649,8 @@ begin
     if not ParseListSort(P, Kind, Desc, Why) then
     begin
       Say(Slot, CLR_WARN, Why);
-      Say(Slot, CLR_DATA, 'Usage: ' + CMD_PREFIX + 'listprofiles [sort] [asc|desc] - a sort alone puts the ' +
-          'most or the newest first');
-      Say(Slot, CLR_DATA, 'sort = ' + LIST_SORT_WORDS);
+      SayUsage(Slot, C);
+      Say(Slot, CLR_DATA, 'sort = ' + LIST_SORT_WORDS + '; alone it puts the most or the newest first');
       Exit;
     end;
     NextView[Slot].ListKey := Kind;
@@ -693,14 +714,15 @@ begin
     Rest := CountryPhrase(P, Word1, Known);
     if Word1 = '' then
     begin
-      Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'visitsof <country or ISO code> [7d|30d|all]');
-      Say(Slot, CLR_DATA, 'For example: ' + CMD_PREFIX + 'visitsof PL 30d, or ' +
-          CMD_PREFIX + 'visitsof Poland');
+      SayUsage(Slot, C);
+      Say(Slot, CLR_DATA, 'For example: ' + PrefixFor(Slot) + 'visitsof PL 30d, or ' +
+          PrefixFor(Slot) + 'visitsof Poland');
       Exit;
     end;
     if not Known then
     begin
       Say(Slot, CLR_WARN, 'Nobody here came from ' + Word1 + ' (no place located so far has that name).');
+      SayDaysHint(Slot, Word1);
       Exit;
     end;
     if VisitRangeBad(Slot, Rest, Why) then Exit;
@@ -730,7 +752,7 @@ begin
       SplitWords(P, W);
       if W.Count < 2 then
       begin
-        Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'showlocate <n|s|h|i> <name/#id>');
+        SayUsage(Slot, C);
         Exit;
       end;
       Kind := ParseKindLetter(W[0]);
@@ -745,7 +767,7 @@ begin
     Idx := ResolveProfileFor(Slot, Rest);
     if Idx < 0 then
     begin
-      Say(Slot, CLR_ERROR, 'No account found for: ' + ShownText(Rest));
+      SayNoAccount(Slot, Rest);
       Exit;
     end;
     case Kind of
@@ -764,9 +786,9 @@ begin
   begin
     if P = '' then
     begin
-      Say(Slot, CLR_WARN, 'Usage: ' + CMD_PREFIX + 'geosearch <city, region, country or its code>');
+      SayUsage(Slot, C);
       Say(Slot, CLR_DATA, 'Also: isp:<text> dns:<text> zip:<text> proxy:1 hosting:1 mobile:1, ' +
-          'e.g. ' + CMD_PREFIX + 'geosearch pl proxy:1');
+          'e.g. ' + PrefixFor(Slot) + 'geosearch pl proxy:1');
       Exit;
     end;
     Say(Slot, CLR_INFO, 'Looking for players in ' + P + '...');
@@ -779,11 +801,7 @@ begin
   if (C = 'steam') or (C = 'mysteam') then
   begin
     if C = 'mysteam' then P := '';
-    if not TargetOf(Slot, P, IsAdmin, Idx, Why) then
-    begin
-      Say(Slot, CLR_WARN, Why);
-      Exit;
-    end;
+    if not TargetOf(Slot, P, Idx) then Exit;
     { asking here as well means a key put in after the player joined still works }
     Rest := GetProfileActiveSteamSafe(Idx);
     if Rest <> '' then Steam_Note(PChar(Rest));
@@ -802,7 +820,7 @@ begin
     if LowerCase(Trim(P)) = 'freshness' then
       ViewSteamFreshness(Slot)
     else
-      Say(Slot, CLR_INFO, 'Steam: ' + SteamStatusText);
+      SayLabelled(Slot, CLR_INFO, 'Steam', 5, SteamStatusText);
     Exit;
   end;
 
@@ -922,12 +940,6 @@ begin
   end;
 end;
 
-{ the sign a command was typed with: "!" in the chat, "/" otherwise }
-function PrefixOf(Chat: Boolean): string;
-begin
-  if Chat then Result := '!' else Result := CMD_PREFIX;
-end;
-
 { What the script calls, on the game thread. Everything here is a string compare or a number:
   is it one of ours, may this player ask it, and is it too soon after the last one. The work
   itself goes to a thread, and the script picks the lines up on a later tick. }
@@ -949,9 +961,9 @@ end;
 function RunCommandOn(Slot: Integer; Cmd, Params: PChar; IsAdmin: Boolean;
   Who: PChar): Integer;
 var
-  C, P, Why, FormWhy, Typed, Prefix: string;
+  C, P, Why, FormWhy, Typed, Stem, Sign: string;
   Scope: Integer;
-  FormUsed, Chat: Boolean;
+  FormUsed, Chat, OwnOnly: Boolean;
 begin
   Result := CMD_UNKNOWN;
   FormUsed := False;
@@ -965,8 +977,10 @@ begin
   if Chat then Delete(C, 1, 1);
   if C = '' then Exit;
   Typed := C;
-  ExpandTargetForm(C, P, FormUsed, FormWhy);
+  Sign := SignOf(Chat, IsAdmin);
+  ExpandTargetForm(C, P, Sign, IsAdmin or (Settings.CmdProfiles > 1), FormUsed, FormWhy);
   if not IsKnownCommand(C) then Exit;
+  Stem := C;
   C := InternalName(C);
 
   if ScopeOfCommand(C) = 0 then
@@ -981,6 +995,7 @@ begin
   { a player without admin: the reach their settings allow }
   if not IsAdmin then
   begin
+    OwnOnly := False;
     Scope := ScopeOfCommand(C);
     if Scope < 2 then
     begin
@@ -993,16 +1008,9 @@ begin
       end;
       { about themselves only: a player named here is refused, not quietly swapped for the
         one who asks }
-      if FormUsed or
-         (((C = 'visits') or (C = 'uniquevisits') or (C = 'uvisits') or (C = 'locations')) and
-          NamesTarget(P)) then
-      begin
-        OutClear(Slot);
-        Say(Slot, CLR_WARN, 'On this server you can ask only about yourself: ' + PrefixOf(Chat) + C +
-            ' without a name.');
-        Result := CMD_REFUSED;
-        Exit;
-      end;
+      OwnOnly := FormUsed or
+        (((C = 'visits') or (C = 'uniquevisits') or (C = 'uvisits') or (C = 'locations')) and NamesTarget(P)) or
+        (((C = 'steam') or (C = 'status') or (C = 'locate')) and (P <> ''));
       if (C <> 'antifake') and (C <> 'help') and (C <> 'next') and (C <> 'prev') and
          (C <> 'page') and (C <> 'visitstats') and (C <> 'visitmetrics') and (C <> 'mynames') and
          (C <> 'visits') and (C <> 'uniquevisits') and (C <> 'uvisits') and (C <> 'locations') and (C <> 'af_days') then
@@ -1010,11 +1018,12 @@ begin
     end;
     { !lastvisitors lists the server by the reach of PlayerLastVisitors; a player named in it
       means that player's visits, which is the reach of PlayerVisits }
-    if (C = 'lastvisitors') and (Settings.CmdVisits < 2) and NamesTarget(P) then
+    if (C = 'lastvisitors') and (Settings.CmdVisits < 2) and NamesTarget(P) then OwnOnly := True;
+    if OwnOnly then
     begin
       OutClear(Slot);
-      Say(Slot, CLR_WARN, 'On this server you can ask only about yourself: ' + PrefixOf(Chat) + C +
-          ' without a name.');
+      Say(Slot, CLR_WARN, 'On this server you can ask only about yourself: ' + Sign + Stem + ' without a name.');
+      if Pos(' ' + C + ' ', ' visits uniquevisits uvisits locations lastvisitors ') > 0 then SayDaysHint(Slot, P);
       Result := CMD_REFUSED;
       Exit;
     end;
@@ -1026,6 +1035,22 @@ begin
   begin
     OutClear(Slot);
     Say(Slot, CLR_WARN, 'The database is still being read; try again in a moment.');
+    Result := CMD_REFUSED;
+    Exit;
+  end;
+
+  { nor does anything else answer when it could not be read: "no account found" would mean that
+    nobody was ever here }
+  if LoadFailed and (C <> 'antifake') and (C <> 'help') and (C <> 'storage') and (C <> 'afstorage') then
+  begin
+    OutClear(Slot);
+    if IsAdmin then
+    begin
+      Say(Slot, CLR_WARN, 'The database could not be read, so nobody gets an account.');
+      Say(Slot, CLR_WARN, '/storage says why, /storage backups lists the copies.');
+    end
+    else
+      Say(Slot, CLR_WARN, 'AntiFake has no database right now; an admin has to look at it.');
     Result := CMD_REFUSED;
     Exit;
   end;
@@ -1064,17 +1089,15 @@ begin
       Exit;
     end;
     CmdBusy[Slot] := True;
-    CmdStartedTask[Slot] := False;
+    { CmdStartedTask stays as it is: the answer of an earlier search may still be on its way }
+    CmdGen[Slot] := Contexts[Slot].Gen;
   finally LeaveCriticalSection(CmdCS); end;
 
   { the slot is busy from here on: whatever fails before the worker runs frees it again }
   try
     OutClear(Slot);
     if IsAdmin then
-    begin
-      if Chat then Prefix := '!' else Prefix := CMD_PREFIX;
-      LogEvent(TrimRight(string(Who) + ': ' + Prefix + Typed + ' ' + Trim(string(Params))));
-    end;
+      LogEvent(TrimRight(string(Who) + ': ' + Sign + Typed + ' ' + Trim(string(Params))));
     StartBackground(TCommandThread.Create(Slot, C, P, string(Who), IsAdmin, Chat));
     Result := CMD_TASK;
   except
@@ -1295,9 +1318,9 @@ end;
 
 { The line the admins get when a player joins on an account tied to others, '' for nothing.
   An account is named when its score and its signals reach MultiAccountReportScore and
-  MultiAccountMinSignals and no admin has judged the pair; nothing is said before
-  MultiAccountMinLinks accounts are named (the setting used to be read and never asked). The
-  line names three of them at most. On a worker: it waits for the lock like one. }
+  MultiAccountMinSignals and no admin has judged the pair (PairRank); nothing is said before
+  MultiAccountMinLinks accounts are named. The line names three of them at most. On a worker: it
+  waits for the lock like one. }
 function MultiNoticeText(ProfileIdx: Integer; const PlayerName: string): string;
 var
   Links: TStringList;
@@ -1323,9 +1346,7 @@ begin
         Other := StrToIntDef(Links[i], -1);
         Bits := Integer(PtrInt(Links.Objects[i]));
         Score := LinkScore(ProfileIdx, Other, Bits, Reasons, Sig);
-        if Score < Settings.MultiReportScore then Continue;
-        if Sig < Settings.MultiMinSignals then Continue;
-        if VerdictOf(ProfileIdx, Other) <> VERDICT_NONE then Continue;
+        if PairRank(VerdictOf(ProfileIdx, Other), Score, Sig) < 2 then Continue;
         Inc(Worth);
         if Said >= 3 then Continue;
         if Names <> '' then Names := Names + ', ';
@@ -1369,7 +1390,8 @@ begin
     if Line = '' then Exit;
     LogEvent(Line);
     Notice(0, Settings.ColWarn, Line);
-    Notice(0, Settings.ColData, CMD_PREFIX + 'multi ' + IntToStr(FProfile) + ' to look at it.');
+    Notice(0, Settings.ColData, Format('%smulti #%d to look at it; %smultiset #%d <id> same|family|ignore ends it for that pair.',
+      [CMD_PREFIX, FProfile, CMD_PREFIX, FProfile]));
   except
     { a notice that could not be made is not worth more than that }
   end;

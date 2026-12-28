@@ -932,6 +932,7 @@ begin
   for k := 0 to High(AF_SETTINGS_ALLOWED) do
     if AfSetGet(Settings, k) <> AfSetGet(Fresh, k) then AfSetPut(Settings, k, AfSetGet(Fresh, k));
   { AF-01: the limits of the file as it is now - a fixed one ends the hold of the cutting }
+  Settings.RetTypo := Fresh.RetTypo;
   Settings.RetBad := Fresh.RetBad;
   InterLockedIncrement(SettingsGen);
 end;

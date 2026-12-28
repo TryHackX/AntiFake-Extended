@@ -932,7 +932,8 @@ begin
           'keeps %s', [AF_SETTINGS_ALLOWED[Idx].Key, Want, AfSetText(Idx, AfSetGet(F, Idx))]);
         Continue;
       end;
-      if AfSetGet(F, Idx) <> Want then
+      { a line that is not valid is written also when the value is the one used in its place }
+      if (AfSetGet(F, Idx) <> Want) or RetIsBad(F, AF_SETTINGS_ALLOWED[Idx].Key) then
       begin
         Payload := Payload + AfSetName(Idx) + '=' + AfSetText(Idx, Want) + #10;
         if Pos(WebWho(WebDesired[k].Admin, 64), Admins) = 0 then

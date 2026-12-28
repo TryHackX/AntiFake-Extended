@@ -1,7 +1,7 @@
 program aflint;
 
 { Every answer a player, an admin and the console get, produced by the library and checked by a
-  program: every command the help lists (with and without its arguments, the p/id/i forms, the
+  program: every command the help lists (with and without its arguments, its own help, the p/id/i forms, the
   pages of a list, a name that matches nothing and a name of 24 letters), asked by a player with
   the default [PlayerCommands] reach and with every Player* setting at "all", by an admin and by
   the console, on an empty database, a small one and a big one (thousands of accounts with many
@@ -34,6 +34,7 @@ type
   TSlotFlag = function(Slot: LongInt): Boolean; cdecl;
   TSlotCount = function(Slot: LongInt): LongInt; cdecl;
   TSlotLine = function(Slot, Index: LongInt): PChar; cdecl;
+  TNotice = function: PChar; cdecl;
   TSlotDrop = procedure(Slot, Count: LongInt); cdecl;
   TSelect = procedure(Slot: LongInt); cdecl;
   TSetOnline = procedure(Slot, ProfileIdx: LongInt; Name, IP, Hwid: PChar; IsAdmin: Boolean); cdecl;
@@ -102,6 +103,7 @@ var
   OutCount: TSlotCount;
   OutLine: TSlotLine;
   OutDrop: TSlotDrop;
+  NoticeLine: TNotice;
   RenderRes, ClearOnline, ClearTask: TSelect;
   SetOnline: TSetOnline;
   AddTime: TAddTime;
@@ -118,6 +120,7 @@ var
   Pool: array of string;
   LongNick: string;
   Probe: TStringList;
+  Rover: LongInt;
 
 procedure Violation(const Where, What, Line: string);
 begin
@@ -447,6 +450,8 @@ begin
   else Slot := ASKER_SLOT;
   end;
   Admin := Viewer >= V_ADMIN;
+  { as the script does on every tick: the library frees its finished threads then }
+  NoticeLine();
   Result := RunCmd(Slot, PChar(C), PChar(P), Admin, PChar('aflint'));
   if Result = 0 then Exit;
   WaitIdle(Slot);
@@ -630,7 +635,9 @@ begin
         begin
           T := TrimEnd(Copy(W, 2, MaxInt));
           if KnownWords.IndexOf(T) < 0 then
-            Violation(Where, 'names a command that does not exist: ' + W, L);
+            Violation(Where, 'names a command that does not exist: ' + W, L)
+          else if (Viewer <= V_PLAYER_ALL) and (W[1] = '/') then
+            Violation(Where, 'sends a player to a command with /: ' + W, L);
         end;
       end;
       { tables: every row of a table has its " | " where the head has them }
@@ -703,8 +710,9 @@ const
   { every command of the help, with what it takes; in the arguments o = another player's name,
     i = #id of another account, l = the long name, n = a name that matches nothing, s = the
     slot of another player, m = the asker's own name (each in curly brackets) }
-  Commands: array[0..131] of string = (
-    'antifake|', 'af_help|', 'afhelp|',
+  Commands: array[0..149] of string = (
+    'antifake|', 'af_help|', 'afhelp|', 'af_help|uniquevisits', 'af_help|privacyall', 'af_help|multi', 'af_help|afsearch',
+    'af_help|visitstats', 'af_help|lastvisitors',
     'mystatus|', 'mynames|', 'mynames|count', 'mynames|latest',
     'visits|', 'visits|7d', 'visits|all masked', 'visits|clean bycountry', 'visits|2026-01-01..2026-12-31',
     'visits|{o}', 'visits|{o} 30d', 'visits|{m}', 'visits|{n}', 'visits|{l}', 'visits|{i}', 'visitsp|1', 'visitsid|{s}', 'visitsi|1',
@@ -732,13 +740,17 @@ const
     'checkp|n "{o}"', 'showlocate|i "{o}"',
     'checkd|n "Nick1"', 'af_search|"Nick"', 'searchall|"alt"', 'smartsearch|"Nik1"',
     'visitsof|United States', 'visitsof|"United Kingdom of Great Britain and Northern Ireland" 30d',
-    'visitsof|Middle Earth');
-  AdminOnly: array[0..20] of string = (
+    'visitsof|Middle Earth',
+    { a time said another way or wrong, and the visits in another order }
+    'visits|today', 'visits|{l} sort:latest+', 'visits|{l} sort:foo', 'visits|7', 'uniquevisits|{l} sort:first- 2026-01-01..2026-12-31',
+    'locations|sort:first', 'visitstats|7', 'visitstats|yesterday..today', 'visitsof|PL 30', 'lastvisits|sort:time today',
+    'lastvisitors|sort:first', '!lastvisitors|sort:count+ yesterday');
+  AdminOnly: array[0..21] of string = (
     'multi|{o}', 'multi|{i}', 'multi|{n}', 'multi|strong', 'multi|top', 'multi|topaddresses', 'multi|stats',
     'multi|count', 'multip|1', 'multiid|{s}',
     'multiset|', 'multiset|1 2 same', 'multiset|1 2 clear', 'multiset|1 1 same', 'multiset|1 2 maybe',
     'steamstatus|', 'storage|', 'storage|backups',
-    'multi|"{o}"', 'multi|Top Gun', 'multi|#99999');
+    'multi|"{o}"', 'multi|Top Gun', 'multi|#99999', 'multi|id-');
   AdminMore: array[0..2] of string = ('storage|restore', 'storage|restore nothing-here.dat', 'storage|mirror');
   Pages: array[0..4] of string = ('af_next|', 'af_prev|', 'af_page|999', 'af_page|1', 'afnext|');
 
@@ -876,12 +888,13 @@ begin
   OutCount := TSlotCount(GetProcedureAddress(Lib, 'Out_Count'));
   OutLine := TSlotLine(GetProcedureAddress(Lib, 'Out_Line'));
   OutDrop := TSlotDrop(GetProcedureAddress(Lib, 'Out_Drop'));
+  NoticeLine := TNotice(GetProcedureAddress(Lib, 'Notice_Line'));
   RenderRes := TSelect(GetProcedureAddress(Lib, 'Render_Result'));
   ClearOnline := TSelect(GetProcedureAddress(Lib, 'Clear_Online'));
   ClearTask := TSelect(GetProcedureAddress(Lib, 'Clear_Task_Result'));
   SetOnline := TSetOnline(GetProcedureAddress(Lib, 'Set_Online'));
   AddTime := TAddTime(GetProcedureAddress(Lib, 'Add_Profile_Time'));
-  if not (Assigned(StartLoad) and Assigned(RunCmd) and Assigned(OutDrop) and Assigned(SetOnline) and
+  if not (Assigned(StartLoad) and Assigned(RunCmd) and Assigned(OutDrop) and Assigned(NoticeLine) and Assigned(SetOnline) and
     Assigned(AddTime) and Assigned(ClearTask)) then
   begin
     WriteLn('[FAIL] an export is missing');
@@ -915,6 +928,24 @@ begin
     Ask(V_ADMIN, 'visitsof', 'United Kingdom of Great Britain and Northern Ireland', Probe);
     if Pos('come from United Kingdom of Great Britain and Northern Ireland (GB)', Probe.Text) = 0 then
       Violation('small / admin / visitsof United Kingdom ...', 'the country of seven words was not taken whole', '');
+    { the three places of an account to their end, without the continent }
+    Ask(V_ADMIN, 'statusa', '#4', Probe);
+    if (Pos('Comes from', Probe.Text) = 0) or (Pos('2. ', Probe.Text) = 0) or (Pos('3. ', Probe.Text) = 0) or
+       (Pos('Europe', Probe.Text) > 0) or (Pos(')', Copy(Probe.Text, Pos('3. ', Probe.Text), 200)) = 0) then
+      Violation('small / admin / statusa #4', 'the places are not whole', Probe.Text);
+    { one country twice, days apart, and another one between }
+    Rover := LoginPlayer(PChar('Globetrotter'), PChar('S-GLOBE'), PChar('HW-GLOBE'), PChar(Pool[0]), True);
+    VisitNote(Rover, PChar('Globetrotter'), PChar('HW-GLOBE'), PChar(Pool[0]), 432000);
+    VisitNote(Rover, PChar('Globetrotter'), PChar('HW-GLOBE'), PChar(Pool[1]), 259200);
+    VisitNote(Rover, PChar('Globetrotter'), PChar('HW-GLOBE'), PChar(Pool[0]), 86400);
+    Ask(V_ADMIN, 'locations', 'Globetrotter', Probe);
+    if (Pos('Last visit', Probe.Text) = 0) or (Pos(FormatDateTime('yyyy-mm-dd', Now - 1), Copy(Probe.Text, 1, Pos('| PL ', Probe.Text))) = 0) or
+       (Pos('| DE ', Probe.Text) < Pos('| PL ', Probe.Text)) then
+      Violation('small / admin / locations Globetrotter', 'the last country is not on top with its last visit', Probe.Text);
+    Ask(V_ADMIN, 'locations', 'Globetrotter sort:first', Probe);
+    if (Pos('First visit', Probe.Text) = 0) or (Pos(FormatDateTime('yyyy-mm-dd', Now - 5), Copy(Probe.Text, 1, Pos('| PL ', Probe.Text))) = 0) or
+       (Pos('| DE ', Probe.Text) < Pos('| PL ', Probe.Text)) then
+      Violation('small / admin / locations Globetrotter sort:first', 'the first country is not on top with its first visit', Probe.Text);
   finally Probe.Free; end;
   DbName := 'big';
   RunAll(3000);

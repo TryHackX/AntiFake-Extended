@@ -1,7 +1,7 @@
 unit Antifake;
 
 { =========================================================================================
-  AntiFake Extended System Advanced 2.3.0 - the script side.
+  AntiFake Extended System Advanced 2.4.0 - the script side.
 
   Everything that thinks is in antifake_dll: the profiles, the searching, the visits, the
   Steam lookups, the multi-account score, the storage and every table that is drawn.
@@ -106,6 +106,9 @@ external {$IFDEF WIN32} 'Get_Load_Millis@scripts/AntiFake-Extended/antifake_dll.
 function DLL_Notice_Line(): PChar;
 external {$IFDEF WIN32} 'Notice_Line@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Notice_Line@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
+function DLL_Admin_Warning(): PChar;
+external {$IFDEF WIN32} 'Admin_Warning@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Admin_Warning@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
 procedure DLL_Mysql_Tick(Force: Boolean);
 external {$IFDEF WIN32} 'Mysql_Tick@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Mysql_Tick@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
@@ -166,7 +169,7 @@ external {$IFDEF WIN32} 'Get_Settings_Gen@scripts/AntiFake-Extended/antifake_dll
 implementation
 
 const
-  AF_VERSION = '2.3.0';
+  AF_VERSION = '2.4.0';
   INI_FILE = 'scripts/AntiFake-Extended/settings.ini';
   DB_FILE_CONST = 'nickreg/antifake.dat';
   CMD_PREFIX = '/';
@@ -194,6 +197,14 @@ const
   CONSOLE_LINES_PER_TICK = 8;  { lines written to the server console }
   NOTICES_PER_TICK = 8;
 
+  { how long a join waits for the answer of Steam (ticks, 8 seconds): the account of the computer,
+    taken at once, is often somebody else's, and a correction follows }
+  STEAM_WAIT_TICKS = 480;
+
+  { why /storage save writes nothing }
+  SAVE_STOPPED = 'Nothing is written until the next start: the database could not be read, or a copy was put back.';
+  SAVE_BUSY = 'A full write or a restore is running; try again in a moment.';
+
 var
   { one row per player: which account they are on, and what the login wrote down, so a
     correction can be taken back }
@@ -217,6 +228,13 @@ var
     OnSteamAuth both come for one join }
   PlayerSteam: array[1..32] of string;
   PlayerNoticeFor: array[1..32] of Integer;
+  { ticks left to wait for Steam before the slot is logged in without it; 0 = nothing waits }
+  PlayerLoginWait: array[1..32] of Integer;
+  { the warning this admin has seen (DLL_Admin_Warning), '' for a player without admin }
+  PlayerWarned: array[1..32] of string;
+  { in the game when the script started (a /recompile): that login is no join - not counted, and the
+    admins have heard about the account }
+  PlayerWasHere: array[1..32] of Boolean;
   { 2.2.0: the slot was looked at as the demo recorder since it joined (NoteDemoRecorder) }
   PlayerDemoNoted: array[1..32] of Boolean;
   { the next slot of the minute's time update, and of the logins after the load (0 = none) }
@@ -401,8 +419,20 @@ begin
   if PlayerProfile[ID] < 0 then Exit;
   { OnJoin and OnSteamAuth, or a nick change: the admins hear about an account once }
   if PlayerNoticeFor[ID] = PlayerProfile[ID] then Exit;
+  if PlayerWasHere[ID] and (PlayerNoticeFor[ID] < 0) then
+  begin
+    PlayerNoticeFor[ID] := PlayerProfile[ID];
+    Exit;
+  end;
   PlayerNoticeFor[ID] := PlayerProfile[ID];
   Line := DLL_Multi_Notice(PlayerProfile[ID], PChar(Players[ID].Name));
+end;
+
+{ the Steam id the game knows for a slot, '' before Steam has answered and for a game without it }
+function SteamOf(ID: Integer): string;
+begin
+  Result := Players[ID].SteamIDString;
+  if (Result = 'S0') or (Result = '0') then Result := '';
 end;
 
 { The demo recorder of the server (AutoRecord = 1 in server.ini) sits in a slot of its own, as
@@ -458,6 +488,7 @@ var
   OldProfileIdx, NewProfileIdx, TempFlags: Integer;
 begin
   if not DatabaseLoaded then Exit;
+  PlayerLoginWait[ID] := 0;
   if DatabaseError then Exit;
   { bots have no computer and no address of their own, and Soldat gives them the Steam id
     of the server, which changes with every start }
@@ -478,19 +509,17 @@ begin
     begin
       PlayerPendingGeo[ID] := True;
       PlayerGeoTimer[ID] := 0;
-      if OutQueue[ID] <> nil then OutQueue[ID].Clear;
     end;
   end;
 
-  SteamStr := Players[ID].SteamIDString;
-  if (SteamStr = 'S0') or (SteamStr = '0') then SteamStr := '';
+  SteamStr := SteamOf(ID);
   PlayerSteam[ID] := SteamStr;
   OldProfileIdx := PlayerProfile[ID];
 
   if OldProfileIdx < 0 then
   begin
     NewProfileIdx := DLL_Login_Player(PChar(Players[ID].Name), PChar(SteamStr),
-                                      PChar(Players[ID].HWID), PChar(Players[ID].IP), True);
+                                      PChar(Players[ID].HWID), PChar(Players[ID].IP), not PlayerWasHere[ID]);
     PlayerProfile[ID] := NewProfileIdx;
     PlayerLoginFlags[ID] := DLL_Get_Login_Result(4);
     PlayerAddedNames[ID] := '';
@@ -500,7 +529,8 @@ begin
     else if (PlayerLoginFlags[ID] and LOGIN_FLAG_NEW_NAME) <> 0 then
       LogNote(Players[ID].Name + ' under a new name (account #' + IntToStr(NewProfileIdx) + ')');
     if PlayerJoinTime[ID] = 0 then PlayerJoinTime[ID] := Now;
-    PlayerLastTimeUpdate[ID] := Now;
+    { the seconds a join waited for Steam count as well (JoinGame noted when it began) }
+    if PlayerLastTimeUpdate[ID] = 0 then PlayerLastTimeUpdate[ID] := Now;
     PlayerTeam[ID] := Players[ID].Team;
     PendingSave := True;
   end
@@ -569,6 +599,17 @@ begin
   NoteMultiAccount(ID);
 end;
 
+{ A nick changed since the last look of the minute pass, when the player (or the script) goes: it
+  belongs to the account too. Only while the game still gives the computer and the same Steam id -
+  a login without them would move the player to another account or make a new one. }
+procedure NoteLastName(ID: Integer);
+begin
+  if PlayerProfile[ID] < 0 then Exit;
+  if (Players[ID].Name = '') or (Players[ID].Name = PlayerLastName[ID]) then Exit;
+  if (Players[ID].HWID = '') or (SteamOf(ID) <> PlayerSteam[ID]) then Exit;
+  ProcessLogin(ID);
+end;
+
 { ---------------- commands ---------------- }
 
 { the command is remembered and run on the next tick }
@@ -593,8 +634,8 @@ begin
     begin
       if IsStorageSave(Cmd, Params) then
         begin
-          if DatabaseError then
-            LogNote('The database could not be read, so nothing is written over it.')
+          if DLL_Is_Load_Error() then
+            LogNote(SAVE_STOPPED)
           else if not DatabaseLoaded then
             LogNote('The database is still being read; try again in a moment.')
           else if DLL_Start_Save_For(PChar(DB_FILE), CONSOLE_SLOT) then
@@ -605,7 +646,7 @@ begin
             LogNote('Writing the whole database now.');
           end
           else
-            LogNote('A full write is already running.');
+            LogNote(SAVE_BUSY);
         end;
       { the answer comes on a later tick, through the same loop as everything else }
       PlayerTaskPending[CONSOLE_SLOT] := True;
@@ -657,9 +698,9 @@ begin
   begin
     if IsStorageSave(Cmd, Params) then
       begin
-        if DatabaseError then SaySlot(Slot, 'The database could not be read, so nothing is written over it.', COLOR_WARN)
+        if DLL_Is_Load_Error() then SaySlot(Slot, SAVE_STOPPED, COLOR_WARN)
         else if not DatabaseLoaded then SaySlot(Slot, 'The database is still being read; try again in a moment.', COLOR_WARN)
-        else if DLL_Is_Save_In_Progress() then SaySlot(Slot, 'A full write is already running.', COLOR_WARN)
+        else if DLL_Is_Save_In_Progress() then SaySlot(Slot, SAVE_BUSY, COLOR_WARN)
         else
         begin
           UpdatePlayerTime(Slot);
@@ -671,7 +712,7 @@ begin
             SaySlot(Slot, 'Writing the whole database now; you hear when it is done.', COLOR_INFO);
           end
           else
-            SaySlot(Slot, 'A full write is already running.', COLOR_WARN);
+            SaySlot(Slot, SAVE_BUSY, COLOR_WARN);
         end;
       end;
     { the answer comes on a later tick, through the same loop as everything else }
@@ -751,28 +792,43 @@ end;
 { ---------------- the events of the game ---------------- }
 
 function WhenSteamLoginAuth(ID: Byte; AuthState: Byte): Byte;
-var
-  SteamStr: string;
 begin
   Result := AuthState;
   if (ID < 1) or (ID > 32) then Exit;
-  if AuthState <> 0 then Exit;
+  if AuthState <> 0 then
+  begin
+    { refused: nothing more to wait for, the next tick logs the player in by the computer }
+    if PlayerLoginWait[ID] > 0 then PlayerLoginWait[ID] := 1;
+    Exit;
+  end;
   { an answer for a slot that is not in the game yet (OnJoin logs that player in) or any more:
     its name, address and computer would be somebody else's }
   if not Players[ID].Active then Exit;
   if not Players[ID].Human then Exit;
   if IsDemoRecorder(ID) then Exit;
   { OnJoin may have logged the player in with this Steam id already }
-  SteamStr := Players[ID].SteamIDString;
-  if (SteamStr = 'S0') or (SteamStr = '0') then SteamStr := '';
   if PlayerProfile[ID] >= 0 then
-    if SteamStr = PlayerSteam[ID] then Exit;
+    if SteamOf(ID) = PlayerSteam[ID] then Exit;
   ProcessLogin(ID);
 end;
 
+{ Steam answers a moment after the join. Until then - STEAM_WAIT_TICKS at most, Timers counts them -
+  the player is on the list of /online without an account. }
 procedure JoinGame(Player: TActivePlayer; Team: TTeam);
+var
+  ID: Integer;
 begin
-  ProcessLogin(Player.ID);
+  ID := Player.ID;
+  if (PlayerProfile[ID] < 0) and (not DatabaseError) and Player.Human and (not IsDemoRecorder(ID)) and
+     (SteamOf(ID) = '') then
+  begin
+    PlayerLoginWait[ID] := STEAM_WAIT_TICKS;
+    PlayerLastTimeUpdate[ID] := Now;
+    DLL_Set_Online(ID, -1, PChar(Players[ID].Name), PChar(Players[ID].IP), PChar(Players[ID].HWID),
+                   Players[ID].IsAdmin);
+  end
+  else
+    ProcessLogin(ID);
 end;
 
 { A team change: the time until now belongs to the team the player leaves (spectator or not).
@@ -793,11 +849,17 @@ var
   ID: Integer;
 begin
   ID := Player.ID;
+  { left while the login still waited for Steam: a short visit is kept too. Without a computer and
+    without Steam the login would only make a new account }
+  if PlayerLoginWait[ID] > 0 then
+    if (Players[ID].HWID <> '') or (SteamOf(ID) <> '') then ProcessLogin(ID);
   { only an account changes here: a bot or a player the database never saw leaves nothing to
     write, and asking for a full write for them wrote the whole database for nothing }
   if PlayerProfile[ID] >= 0 then
   begin
+    { the time belongs to the nick of then, so it is counted first }
     UpdatePlayerTime(ID);
+    NoteLastName(ID);
     PendingSave := True;
   end;
   PlayerProfile[ID] := -1;
@@ -812,7 +874,10 @@ begin
   PlayerTaskPending[ID] := False;
   PlayerTaskTimer[ID] := 0;
   PlayerSteam[ID] := '';
+  PlayerLoginWait[ID] := 0;
   PlayerNoticeFor[ID] := -1;
+  PlayerWasHere[ID] := False;
+  PlayerWarned[ID] := '';
   PlayerDemoNoted[ID] := False;
   PendingCmd[ID] := '';
   PendingParams[ID] := '';
@@ -898,6 +963,60 @@ begin
   for i := 1 to 32 do
     if PendingCmd[i] <> '' then RunPending(i);
 
+  { An answer that is ready is picked up here. Nothing in this loop waits for anything: it
+    asks whether the worker has finished and whether there are lines to print, and if not it
+    comes back on the next tick. The help is answered also while the database is read. }
+  for i := 1 to CONSOLE_SLOT do
+    if PlayerTaskPending[i] then
+    begin
+      { whatever the worker has already written. Whether it is done is asked first: a worker
+        that finishes in between has then written everything before the lines are taken. }
+      Busy := DLL_Command_Busy(i);
+      Left := 0;
+      if DLL_Out_Count(i) > 0 then
+      begin
+        if RealTick then Left := FlushLibraryLines(i) else Left := 1;
+      end;
+      if Busy then
+      begin
+        Inc(PlayerTaskTimer[i], 1);
+        if PlayerTaskTimer[i] > TASK_TIMEOUT_TICKS then
+        begin
+          PlayerTaskPending[i] := False;
+          PlayerTaskTimer[i] := 0;
+          SaySlot(i, 'That took too long and was given up.', COLOR_WARN);
+          { nor does it start a search any more }
+          DLL_Clear_Task_Result(i);
+        end;
+      end
+      else if Left > 0 then
+        { the rest of the answer goes out on the next ticks }
+        PlayerTaskTimer[i] := 0
+      else if not DLL_Command_Started_Task(i) then
+      begin
+        { the command answered by itself; the lines are already out }
+        PlayerTaskPending[i] := False;
+        PlayerTaskTimer[i] := 0;
+      end
+      else if DLL_Is_Task_Complete(i) then
+      begin
+        { the table is drawn by a worker; its lines come on the next ticks like any answer }
+        PlayerTaskTimer[i] := 0;
+        DLL_Render_Result(i);
+      end
+      else
+      begin
+        Inc(PlayerTaskTimer[i], 1);
+        if PlayerTaskTimer[i] > TASK_TIMEOUT_TICKS then
+        begin
+          PlayerTaskPending[i] := False;
+          PlayerTaskTimer[i] := 0;
+          SaySlot(i, 'That took too long and was given up.', COLOR_WARN);
+          DLL_Clear_Task_Result(i);
+        end;
+      end;
+    end;
+
   if DLL_Is_Load_In_Progress() then Exit;
 
   if not DatabaseLoaded then
@@ -907,8 +1026,7 @@ begin
       if DLL_Is_Load_Error() then
       begin
         DatabaseError := True;
-        LogNote('The database could not be read. Nothing will be saved until this is fixed.');
-        LogNote('Take the last good copy (' + DB_FILE + '.bak) and restart the server.');
+        LogNote('The database could not be read. Nothing is saved until this is fixed and the server starts again.');
       end
       else LogNote('Database loaded: ' + IntToStr(DLL_Get_Profile_Count()) + ' accounts.');
       Note := DLL_Get_Load_Note();
@@ -956,7 +1074,7 @@ begin
     begin
       i := LoginNext;
       LoginNext := LoginNext + 1;
-      if PlayerProfile[i] < 0 then
+      if (PlayerProfile[i] < 0) and (PlayerLoginWait[i] = 0) then
         if Players[i].Active then
           if Players[i].Human and not IsDemoRecorder(i) then
           begin
@@ -967,10 +1085,41 @@ begin
           end;
     end;
     if LoginNext > 32 then LoginNext := 0;
+  end
+  else
+  begin
+    { the players who wait for Steam: logged in once it has answered or the wait is over (their
+      number stays at 1 until their turn, and the login takes it back) }
+    n := 0;
+    for i := 1 to 32 do
+      if PlayerLoginWait[i] > 0 then
+      begin
+        if PlayerLoginWait[i] > 1 then PlayerLoginWait[i] := PlayerLoginWait[i] - 1;
+        if n < PLAYERS_PER_TICK then
+          if (PlayerLoginWait[i] = 1) or (SteamOf(i) <> '') then
+          begin
+            n := n + 1;
+            ProcessLogin(i);
+          end;
+      end;
   end;
 
   if STEAM_ENABLED then
     if Ticks mod 60 = 0 then DLL_Steam_Tick();
+
+  { what waits for an admin, once for every admin in the game: also for one who comes, or logs in
+    as admin, an hour later }
+  if Ticks mod 60 = 15 then
+  begin
+    Note := DLL_Admin_Warning();
+    for i := 1 to 32 do
+      if not SlotIsAdmin(i) then PlayerWarned[i] := ''
+      else if PlayerWarned[i] <> Note then
+      begin
+        PlayerWarned[i] := Note;
+        if Note <> '' then SaySlot(i, Note, COLOR_WARN);
+      end;
+  end;
 
   { settings a website changed are in use in the library already; the two the script keeps
     itself follow them within a second }
@@ -1027,58 +1176,6 @@ begin
           end;
   end;
 
-  { An answer that is ready is picked up here. Nothing in this loop waits for anything: it
-    asks whether the worker has finished and whether there are lines to print, and if not it
-    comes back on the next tick. }
-  for i := 1 to CONSOLE_SLOT do
-    if PlayerTaskPending[i] then
-    begin
-      { whatever the worker has already written. Whether it is done is asked first: a worker
-        that finishes in between has then written everything before the lines are taken. }
-      Busy := DLL_Command_Busy(i);
-      Left := 0;
-      if DLL_Out_Count(i) > 0 then
-      begin
-        if RealTick then Left := FlushLibraryLines(i) else Left := 1;
-      end;
-      if Busy then
-      begin
-        Inc(PlayerTaskTimer[i], 1);
-        if PlayerTaskTimer[i] > TASK_TIMEOUT_TICKS then
-        begin
-          PlayerTaskPending[i] := False;
-          PlayerTaskTimer[i] := 0;
-          SaySlot(i, 'That took too long and was given up.', COLOR_WARN);
-        end;
-      end
-      else if Left > 0 then
-        { the rest of the answer goes out on the next ticks }
-        PlayerTaskTimer[i] := 0
-      else if not DLL_Command_Started_Task(i) then
-      begin
-        { the command answered by itself; the lines are already out }
-        PlayerTaskPending[i] := False;
-        PlayerTaskTimer[i] := 0;
-      end
-      else if DLL_Is_Task_Complete(i) then
-      begin
-        { the table is drawn by a worker; its lines come on the next ticks like any answer }
-        PlayerTaskTimer[i] := 0;
-        DLL_Render_Result(i);
-      end
-      else
-      begin
-        Inc(PlayerTaskTimer[i], 1);
-        if PlayerTaskTimer[i] > TASK_TIMEOUT_TICKS then
-        begin
-          PlayerTaskPending[i] := False;
-          PlayerTaskTimer[i] := 0;
-          SaySlot(i, 'That took too long and was given up.', COLOR_WARN);
-          DLL_Clear_Task_Result(i);
-        end;
-      end;
-    end;
-
   { nothing below runs while the file is being written; how the write ended comes as a notice }
   if DLL_Is_Save_In_Progress() then Exit;
   { AF-33: a write this script started is over; a failed one leaves its changes to be written
@@ -1106,6 +1203,8 @@ begin
           UpdatePlayerTime(i);
           { a nick changed in the middle of a game belongs to the account as well }
           if Players[i].Name <> PlayerLastName[i] then ProcessLogin(i);
+          { a place that could not be asked about when the player came }
+          if USE_GEODATA then DLL_Check_And_Update_Geo(PChar(Players[i].IP));
         end;
     end;
     if MinuteNext > 32 then MinuteNext := 0;
@@ -1245,8 +1344,13 @@ begin
   begin
     { humans in the game while the script starts: a /recompile, not the start of the server
       (the demo recorder is there from the start on) }
+    PlayerWasHere[i] := False;
     if Players[i].Active then
-      if Players[i].Human and not IsDemoRecorder(i) then AnnounceLoad := True;
+      if Players[i].Human and not IsDemoRecorder(i) then
+      begin
+        AnnounceLoad := True;
+        PlayerWasHere[i] := True;
+      end;
     PlayerProfile[i] := -1;
     PlayerLoginFlags[i] := 0;
     PlayerJoinTime[i] := 0;
@@ -1259,7 +1363,9 @@ begin
     PlayerTaskPending[i] := False;
     PlayerTaskTimer[i] := 0;
     PlayerSteam[i] := '';
+    PlayerLoginWait[i] := 0;
     PlayerNoticeFor[i] := -1;
+    PlayerWarned[i] := '';
     PlayerDemoNoted[i] := False;
     PendingCmd[i] := '';
     PendingParams[i] := '';
@@ -1291,7 +1397,11 @@ var
 begin
   for i := 1 to 32 do
     if Players[i].Active then
-      if PlayerProfile[i] >= 0 then UpdatePlayerTime(i);
+      if PlayerProfile[i] >= 0 then
+      begin
+        UpdatePlayerTime(i);
+        NoteLastName(i);
+      end;
   { Nothing is written over the file before it has been read completely: the memory would
     still be empty. With the journal on, what changed since the last full write goes into it
     and the next start puts it on top of the file, so a /recompile does not stop the game for

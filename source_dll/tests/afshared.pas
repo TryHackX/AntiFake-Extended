@@ -1,9 +1,10 @@
 program afshared;
 
 { Engine = mysql, end to end: two game servers on one database, against a real server:
-    afshared <antifake_dll.dll> <database file to start from> <host> <port> <db> <user> <password>
+    afshared <antifake_dll.dll> <database file to start from> <host> <port> <db> <user> <password> [<other library>]
   The library is loaded twice (the second time from a copy under another name), so the two
-  servers live in one process with nothing shared but the database.
+  servers live in one process with nothing shared but the database. Another library named at the
+  end is the one of server 12: two versions side by side.
   1. Server 11 joins with the accounts of the file and keeps their numbers.
   2. Server 12 starts without a file and gets every account, under the same numbers.
   3. A player new on server 11 appears on server 12; play time on both adds up.
@@ -11,11 +12,16 @@ program afshared;
   5. A player new on both servers at once becomes one account: the Steam account, or without
      Steam the computer.
   6. A visit on one server reaches the other.
+     An exchange that fails after the decisions got the numbers of the database, a decision newer
+     than the clock of this server, and an account that changes while server 12 reads it with a
+     decision about it: the decision reaches the right pair on both servers every time.
   7. Server 11 starts again: everything comes back from the database.
   8. Server 11 starts without the database: it works from its file, and what it collected goes in
-     once the database answers.
+     once the database answers. A decision taken back meanwhile stays taken back.
   9. Server 12 starts with a file that cannot be read: the database fills it again.
-  Works in server ids 11 and 12 and drops its tables at the end: give it a database of its own.
+  10. Server 14 joins with a file that has two Steam accounts of one computer: the first becomes
+     one with the account without Steam the database has of that computer, the second stays apart.
+  Works in server ids 11, 12 and 14 and drops its tables at the end: give it a database of its own.
   The database file is copied first, the one named here is only read.
 
   Built from the library folder (source_dll), on Windows with FPC 3.2 for i386:
@@ -63,7 +69,7 @@ type
     BySteam, ByHwid: TFind;
     SetVerdict: TSetVerdict;
     GetVerdict: TGetVerdict;
-    Status, LoadNote: TReport;
+    Status, LoadNote, Warning: TReport;
     VisitNote: TVisitNote;
     VisitCount: TVisitCount;
     Cleanup: TPlain;
@@ -78,11 +84,12 @@ var
   Failures: LongInt = 0;
   A, B: TServer;
   C: TMyConnection;
-  n0, i, Ia, Ib, Ja, Jb, k: LongInt;
+  n0, i, Ia, Ib, Ja, Jb, Da, k: LongInt;
   Names0: array of AnsiString;
   Same: Boolean;
   S: AnsiString;
   Seq0: Int64;
+  Held: TFileStream;
 
 procedure Check(const Name: string; Ok: Boolean);
 begin
@@ -106,6 +113,21 @@ begin
       F2.CopyFrom(F1, 0);
     finally F2.Free; end;
   finally F1.Free; end;
+end;
+
+{ the log both servers write, read without holding it }
+function LogHas(const Text: AnsiString): Boolean;
+var
+  F: TFileStream;
+  Buf: AnsiString;
+begin
+  F := TFileStream.Create('logs' + DirectorySeparator + 'antifake' + DirectorySeparator + 'antifake.log',
+    fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(Buf, F.Size);
+    if Length(Buf) > 0 then SetLength(Buf, F.Read(Buf[1], Length(Buf)));
+  finally F.Free; end;
+  Result := Pos(Text, Buf) > 0;
 end;
 
 procedure DeleteMatching(const Mask: AnsiString);
@@ -180,6 +202,7 @@ begin
   Srv.GetVerdict := TGetVerdict(GetProcedureAddress(Srv.Lib, 'Get_Multi_Verdict'));
   Srv.Status := TReport(GetProcedureAddress(Srv.Lib, 'Get_Mysql_Status'));
   Srv.LoadNote := TReport(GetProcedureAddress(Srv.Lib, 'Get_Load_Note'));
+  Srv.Warning := TReport(GetProcedureAddress(Srv.Lib, 'Admin_Warning'));
   Srv.VisitNote := TVisitNote(GetProcedureAddress(Srv.Lib, 'Visit_Note'));
   Srv.VisitCount := TVisitCount(GetProcedureAddress(Srv.Lib, 'Get_Visit_Count'));
   Srv.Cleanup := TPlain(GetProcedureAddress(Srv.Lib, 'Cleanup'));
@@ -318,6 +341,23 @@ begin
   finally R.Free; end;
 end;
 
+{ waits until the query answers this, at most 20 seconds }
+function WaitScalar(const SQL, Want: AnsiString): Boolean;
+var
+  T: LongInt;
+  Got: AnsiString;
+begin
+  T := 0;
+  repeat
+    Got := Scalar(SQL);
+    Result := Got = Want;
+    if Result then Exit;
+    Sleep(100);
+    Inc(T);
+  until T > 200;
+  WriteLn('       the database says "', Got, '", not "', Want, '"');
+end;
+
 procedure DropTables;
 begin
   C.Exec('DROP TABLE IF EXISTS af_db_profiles');
@@ -339,7 +379,7 @@ end;
 begin
   if ParamCount < 6 then
   begin
-    WriteLn('Usage: afshared <antifake_dll.dll> <database file> <host> <port> <db> <user> [password]');
+    WriteLn('Usage: afshared <antifake_dll.dll> <database file> <host> <port> <db> <user> [password [other library]]');
     Halt(2);
   end;
   Tidy;
@@ -351,7 +391,7 @@ begin
   B.Dll := ExpandFileName('afshared-b.dll');
   B.Db := ExpandFileName('afshared-b.dat');
   B.Ini := ExpandFileName('afshared-b.ini');
-  CopyFileTo(A.Dll, B.Dll);
+  if ParamCount >= 8 then CopyFileTo(ParamStr(8), B.Dll) else CopyFileTo(A.Dll, B.Dll);
   CopyFileTo(ParamStr(2), A.Db);
 
   C := TMyConnection.Create;
@@ -485,6 +525,50 @@ begin
     end;
   end;
 
+  { ---- 6b. the decisions once more ---- }
+  { the exchange fails at its last row, after the decision got the numbers of the database }
+  C.Exec('CREATE TRIGGER af_test_seq BEFORE UPDATE ON af_db_meta FOR EACH ROW BEGIN IF NEW.name = ''seq'' THEN ' +
+    'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''af_test_seq says no''; END IF; END');
+  Ja := A.BySteam(PChar('S888002'));
+  A.SetVerdict(Ia, Ja, 3, PChar('tester'));
+  k := 0;
+  while (k < 200) and (Pos('af_test_seq', StrPas(A.Status())) = 0) do begin Sleep(100); Inc(k); end;
+  Check('an exchange with a decision fails', Pos('af_test_seq', StrPas(A.Status())) > 0);
+  C.Exec('DROP TRIGGER af_test_seq');
+  Check('after an exchange that failed the decision is in the database', WaitScalar('SELECT COUNT(*) FROM af_db_verdicts WHERE verdict = 3 AND decided_by = ''tester''', '1'));
+  Check('and about the two accounts it was made about',
+    Scalar('SELECT COUNT(*) FROM af_db_verdicts v JOIN af_db_profiles x ON x.id = v.a JOIN af_db_profiles y ON y.id = v.b ' +
+      'WHERE v.verdict = 3 AND v.decided_by = ''tester'' AND x.steam IN (''S777001'', ''S888002'') AND y.steam IN (''S777001'', ''S888002'')') = '1');
+  Check('and on server 12', WaitVerdict(B, B.BySteam(PChar('S777001')), B.BySteam(PChar('S888002')), '3|tester|'));
+
+  { a decision an hour ahead, as one made just before the clocks went back: the next one still replaces it }
+  C.Exec('UPDATE af_db_meta SET value = value + 1 WHERE name = ''seq''');
+  C.Exec('UPDATE af_db_verdicts SET decided = decided + 1 / 24, decided_by = ''early'', updated_by = 99, ' +
+    'seq = (SELECT value FROM af_db_meta WHERE name = ''seq'') WHERE verdict = 3 AND decided_by = ''tester''');
+  Check('a decision an hour ahead reaches both servers', WaitVerdict(A, Ia, Ja, '3|early|') and
+    WaitVerdict(B, B.BySteam(PChar('S777001')), B.BySteam(PChar('S888002')), '3|early|'));
+  B.SetVerdict(B.BySteam(PChar('S777001')), B.BySteam(PChar('S888002')), 2, PChar('late'));
+  Check('and a decision made after it takes its place on the other server', WaitVerdict(A, Ia, Ja, '2|late|'));
+
+  { an account new on server 11 goes on changing while server 12 reads what is new }
+  WriteIni(B, 'mysql', '1');
+  k := 0;
+  while (k < 100) and (Pos('exchanging', StrPas(B.Status())) > 0) do begin Sleep(50); Inc(k); end;
+  Da := A.Login(PChar('Dave'), PChar('S666004'), PChar('HWIDDAVE'), PChar('10.6.6.6'), True);
+  A.SetVerdict(Ia, Da, 1, PChar('tester'));
+  Check('a new account and a decision about it are in the database',
+    WaitScalar('SELECT COUNT(*) FROM af_db_verdicts WHERE verdict = 1 AND decided_by = ''tester''', '1'));
+  C.Exec('LOCK TABLES af_db_profiles WRITE');
+  WriteIni(B, 'mysql', ParamStr(4));
+  Check('server 12 has read the number of the newest change and waits for the accounts',
+    WaitScalar('SELECT COUNT(*) FROM information_schema.processlist WHERE state LIKE ''Waiting%'' AND ' +
+      'info LIKE ''%af_db_profiles%updated_by <> 12 %''', '1'));
+  C.Exec('UPDATE af_db_profiles SET seq = seq + 1 WHERE steam = ''S666004''');
+  C.Exec('UNLOCK TABLES');
+  C.Exec('UPDATE af_db_meta SET value = value + 1 WHERE name = ''seq''');
+  Check('server 12 gets the new account', WaitFor(B, 'S666004', -1));
+  Check('and the decision about it', WaitVerdict(B, B.BySteam(PChar('S777001')), B.BySteam(PChar('S666004')), '1|tester|'));
+
   { ---- 7. server 11 starts again ---- }
   Close(A);
   Open(A);
@@ -513,6 +597,25 @@ begin
   Check('what server 11 collected without the database goes in once it answers (play time)', WaitFor(B, 'S777001', 145));
   WriteLn('       S11: ', StrPas(A.Status()));
 
+  { ---- 8b. a decision taken back while the database is away, and the server stops before it answers ---- }
+  Close(A);
+  Open(A);
+  WriteIni(A, 'mysql', '1');
+  Load(A);
+  Ia := A.BySteam(PChar('S777001'));
+  Ja := A.BySteam(PChar('S888002'));
+  Check('without the database the server has the decision', WaitVerdict(A, Ia, Ja, '2|late|'));
+  Check('and takes it back', A.SetVerdict(Ia, Ja, 0, PChar('tester')) and WaitVerdict(A, Ia, Ja, ''));
+  Close(A);
+  Open(A);
+  WriteIni(A, 'mysql', ParamStr(4));
+  Load(A);
+  Check('a decision taken back without the database is taken back on the other server',
+    WaitVerdict(B, B.BySteam(PChar('S777001')), B.BySteam(PChar('S888002')), ''));
+  Sleep(1500);
+  Check('and does not come back on the server that took it', WaitVerdict(A, A.BySteam(PChar('S777001')), A.BySteam(PChar('S888002')), ''));
+  Check('the other decisions stay', WaitVerdict(A, A.BySteam(PChar('S777001')), A.BySteam(PChar('S666004')), '1|tester|'));
+
   { ---- 9. server 12 with a file that cannot be read ---- }
   Close(B);
   with TFileStream.Create(B.Db, fmOpenReadWrite) do
@@ -525,6 +628,49 @@ begin
   Check('an unreadable file: the database fills the server again', (not B.LoadFailed()) and (B.Count() = A.Count()) and
     (B.BySteam(PChar('S999003')) >= 0));
   Check('the unreadable file is kept under a name of its own', (CountMatching(B.Db + '.unreadable-*') - CountMatching(B.Db + '.unreadable-*.jrn') = 1));
+
+  { ---- 9b. and with a file another program holds ---- }
+  Close(B);
+  Open(B);
+  WriteIni(B, 'mysql', ParamStr(4));
+  Held := TFileStream.Create(B.Db, fmOpenRead or fmShareExclusive);
+  Load(B);
+  Held.Free;
+  Check('a file held by another program: the database fills the server again', (not B.LoadFailed()) and
+    (B.Count() = A.Count()) and (B.BySteam(PChar('S999003')) >= 0));
+
+  { ---- 10. two Steam accounts of one computer in the file of a server that joins ---- }
+  Close(B);
+  DeleteMatching(ExpandFileName('afshared-b.dat*'));
+  DeleteFile(ChangeFileExt(B.Db, '.shared'));
+  B.Id := 14;
+  Open(B);
+  WriteIni(B, 'local', ParamStr(4));
+  Load(B);
+  B.Login(PChar('TwinOne'), PChar('S777101'), PChar('HWIDTWIN'), PChar('10.7.7.1'), True);
+  B.Login(PChar('TwinTwo'), PChar('S777102'), PChar('HWIDTWIN'), PChar('10.7.7.2'), True);
+  Close(B);
+  A.Login(PChar('TwinHome'), PChar(''), PChar('HWIDTWIN'), PChar('10.7.7.3'), True);
+  Check('the database has an account without Steam of the computer',
+    WaitScalar('SELECT COUNT(*) FROM af_db_profiles WHERE computer = ''HWIDTWIN'' AND steam IS NULL', '1'));
+  Open(B);
+  WriteIni(B, 'mysql', ParamStr(4));
+  Load(B);
+  Check('the two Steam accounts are two rows', Scalar('SELECT COUNT(*) FROM af_db_profiles WHERE steam IN (''S777101'', ''S777102'')') = '2');
+  Check('and the first of them is the account that had no Steam',
+    Scalar('SELECT COUNT(*) FROM af_db_profiles WHERE computer = ''HWIDTWIN''') = '2');
+
+  { ---- 11. an older copy of the database is put back while the servers run ---- }
+  Check('nothing waits for an admin of server 11', StrPas(A.Warning()) = '');
+  C.Exec('UPDATE af_db_meta SET value = value - 5 WHERE name = ''seq''');
+  k := 0;
+  while (k < 200) and (StrPas(A.Warning()) = '') do begin Sleep(100); Inc(k); end;
+  S := StrPas(A.Warning());
+  Check('the admins hear that the database went back, in one line', (Pos('went back to an older copy', S) > 0) and (Length(S) <= 100));
+  Check('the status has the whole text', Pos('paused: the database went back', StrPas(A.Status())) > 0);
+  k := 0;
+  while (k < 50) and not LogHas('shared database: the database went back (its newest change is number') do begin Sleep(100); Inc(k); end;
+  Check('and so has the log', k < 50);
 
   Close(A);
   Close(B);

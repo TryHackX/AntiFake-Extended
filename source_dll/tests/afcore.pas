@@ -241,28 +241,30 @@ begin
   WriteBytes(P, Text);
   NLoad(PChar(P));
   OLoad(PChar(P));
+  NM := StrPas(NStr(PChar('message')));
   for k := 0 to High(OLD_INT_NAMES) do
   begin
     A := NInt(PChar(OLD_INT_NAMES[k]));
     B := OInt(PChar(OLD_INT_NAMES[k]));
+    { a MysqlServerId that is no number was server 1, now the run works on the file alone }
+    if (OLD_INT_NAMES[k] = 'engine') and (A = 0) and (Pos('; MysqlServerId = ', NM) > 0) then B := 0;
     if A <> B then
     begin
       Result := Format('%s: 2.3.0 %d, 2.1.1 %d', [OLD_INT_NAMES[k], A, B]);
       Exit;
     end;
   end;
-  NM := StrPas(NStr(PChar('message')));
   OM := StrPas(OStr(PChar('message')));
-  { 2.2.1 names the retention keys without a valid value after the counts 2.1.1 gives (trimming paused) }
-  if (NM <> OM) and not ((Copy(NM, 1, Length(OM)) = OM) and (Pos('; no valid value for ', NM) = Length(OM) + 1)) then
+  { behind the counts 2.1.1 gives come the reasons nothing is cut and the names that are no keys }
+  if (NM <> OM) and not ((Copy(NM, 1, Length(OM)) = OM) and (Copy(NM, Length(OM) + 1, 2) = '; ')) then
     Result := 'message: "' + NM + '" / "' + OM + '"'
   else if StrPas(NStr(PChar('databasefile'))) <> StrPas(OStr(PChar('databasefile'))) then
     Result := 'databasefile: "' + StrPas(NStr(PChar('databasefile'))) + '" / "' + StrPas(OStr(PChar('databasefile'))) + '"';
 end;
 
-{ the text without the lines that set a key of [Website] (they start with "Web"); every other byte
-  as it was }
-function WithoutWebLines(const Text: AnsiString): AnsiString;
+{ the text without the lines that set a key 2.1.1 does not know (those of [Website], which start
+  with "Web", and LogKeepDays); every other byte as it was }
+function WithoutNewKeys(const Text: AnsiString): AnsiString;
 var
   p, q: LongInt;
   Line, Key: string;
@@ -275,9 +277,8 @@ begin
     while (q <= Length(Text)) and (Text[q] <> #10) and (Text[q] <> #13) do Inc(q);
     if (q < Length(Text)) and (Text[q] = #13) and (Text[q + 1] = #10) then Inc(q);
     Line := Copy(Text, p, q - p + 1);
-    Key := LowerCase(Trim(Line));
-    if (Pos('=', Key) > 0) and (Copy(Trim(Copy(Key, 1, Pos('=', Key) - 1)), 1, 3) = 'web') then
-      Line := '';
+    Key := LowerCase(Trim(Copy(Line, 1, Pos('=', Line) - 1)));
+    if (Copy(Key, 1, 3) = 'web') or (Key = 'logkeepdays') then Line := '';
     Result := Result + Line;
     p := q + 1;
   end;
@@ -408,8 +409,8 @@ begin
     First := '';
     for k := 0 to Files.Count - 1 do
     begin
-      { the [Website] keys are new: 2.1.1 counts them as unknown, so their lines are left out }
-      D := Differences(WithoutWebLines(Files[k]));
+      { 2.1.1 counts the keys that came after it as unknown, so their lines are left out }
+      D := Differences(WithoutNewKeys(Files[k]));
       Inc(n);
       if D <> '' then
       begin
@@ -511,8 +512,8 @@ begin
     Txt := O.AsJSON;
     Keys := O.Arrays['keys'];
     Ro := O.Arrays['readonly'];
-    Check(Format('the list of a website has 33 keys (%d), the list it never changes 50 (%d)', [Keys.Count, Ro.Count]),
-      (Keys.Count = 33) and (Ro.Count = 50));
+    Check(Format('the list of a website has 33 keys (%d), the list it never changes 51 (%d)', [Keys.Count, Ro.Count]),
+      (Keys.Count = 33) and (Ro.Count = 51));
     Wrong := 0;
     Why := '';
     for k := 0 to High(EXPECTED) do
@@ -588,7 +589,7 @@ begin
         end;
       if Why <> '' then Note(Why);
       Check(Format('completeness: each of the %d keys of the parser is on exactly one of the two lists', [Parser.Count]),
-        (Wrong = 0) and (Parser.Count = 83) and (Listed.Count = 83));
+        (Wrong = 0) and (Parser.Count = 84) and (Listed.Count = 84));
     finally
       Parser.Free;
       Listed.Free;
@@ -834,10 +835,25 @@ end;
 
 { ---------------- 7. the guard of the cleanup ---------------- }
 
+{ why it is not known how a server with these lines should work, as the cleanup says it; '' when it is }
+function SetupOf(const Lines: string): string;
+var
+  p: LongInt;
+begin
+  LoadNew(Lines + #13#10);
+  RunMaint(True);
+  Result := StrPas(MaintReport());
+  p := Pos('trimming paused: ', Result);
+  if p = 0 then Exit('');
+  Delete(Result, 1, p + 16);
+  Result := Copy(Result, 1, Pos(' - nothing is cut', Result) - 1);
+end;
+
 procedure TestGuard;
 var
   R: string;
   Done: Boolean;
+  {$IFDEF WINDOWS}F: TFileStream;{$ENDIF}
 begin
   LoadNew('[MySQL]' + #13#10 + 'Engine = mysql' + #13#10 + 'MysqlHost = 127.0.0.1' + #13#10 + 'MysqlPort = 1' + #13#10 +
     'MysqlServerId = 3' + #13#10);
@@ -864,6 +880,47 @@ begin
   RunMaint(True);
   R := StrPas(MaintReport());
   Check('a later valid line of the key ends the hold', Pos('cleanup: 0 addresses, 0 names', R) = 1);
+  { a limit mistyped by a letter or two is that limit without a valid value; any other name is only told }
+  LoadNew('AdressDays = 0' + #13#10 + 'Colour = 1' + #13#10);
+  RunMaint(True);
+  R := StrPas(MaintReport());
+  Check('AdressDays: nothing is cut, both names told (' + R + ')', Pos('cleanup: nothing trimmed - trimming paused: ' +
+    'settings.ini has no valid value for AddressDays (AdressDays is not a key) - ', R) = 1);
+  R := StrPas(NStr(PChar('message')));
+  Check('the start names the keys it does not know (' + R + ')',
+    (Pos('settings read (0 out of range, 2 unknown)', R) = 1) and (Pos('; not a key: AdressDays, Colour', R) > 0));
+  LoadNew('AdressDays = 0' + #13#10 + 'AddressDays = 90' + #13#10 + 'a=1' + #13#10 + 'b=1' + #13#10 + 'c=1' + #13#10);
+  RunMaint(True);
+  Check('a limit that is there holds nothing, nor does a name like no limit',
+    Pos('cleanup: 0 addresses, 0 names', StrPas(MaintReport())) = 1);
+  Check('three names at most', Pos('; not a key: AdressDays, a, b, ...', StrPas(NStr(PChar('message')))) > 0);
+  { it is not known how this server should work: the file alone, and nothing is cut }
+  Check('an Engine that is none (' + SetupOf('Engine = mysq') + ')',
+    SetupOf('Engine = mysq') = 'Engine = mysq is none of local, mirror, mysql');
+  Check('Engine = mysql with a MysqlServerId that is no number, before or behind it',
+    (SetupOf('Engine = mysql' + #13#10 + 'MysqlHost = 127.0.0.1' + #13#10 + 'MysqlServerId = 2x') =
+     'MysqlServerId = 2x is not a number from 1 to 100000') and
+    (SetupOf('MysqlServerId = 2x' + #13#10 + 'Engine = mysql') = 'MysqlServerId = 2x is not a number from 1 to 100000') and
+    (NInt(PChar('engine')) = 0));
+  Check('the same with Engine = mirror, and with nothing behind the =',
+    (SetupOf('Engine = mirror' + #13#10 + 'MysqlServerId = 2x') = 'MysqlServerId = 2x is not a number from 1 to 100000') and
+    (Pos('MysqlServerId = ', SetupOf('Engine = mirror' + #13#10 + 'MysqlServerId =')) = 1));
+  Check('not with Engine = local, nor when a later line is right, nor without the lines',
+    (SetupOf('Engine = local' + #13#10 + 'MysqlServerId = 2x') = '') and
+    (SetupOf('Engine = mysq' + #13#10 + 'Engine = local') = '') and
+    (SetupOf('Engine = mirror' + #13#10 + 'MysqlServerId = 2x' + #13#10 + 'MysqlServerId = 2') = '') and (SetupOf('') = ''));
+  R := StrPas(NStr(PChar('message')));
+  {$IFDEF WINDOWS}
+  WriteBytes(WorkDir + 'afcore-settings.ini', 'AddressDays = 1');
+  F := TFileStream.Create(WorkDir + 'afcore-settings.ini', fmOpenReadWrite or fmShareExclusive);
+  try
+    Done := NLoad(PChar(WorkDir + 'afcore-settings.ini'));
+  finally F.Free; end;
+  RunMaint(True);
+  Check('a settings.ini that cannot be read: said, and nothing is cut', (not Done) and
+    (Pos('settings.ini cannot be read: the built-in values are used, nothing is cut', StrPas(NStr(PChar('message')))) = 1) and
+    (Pos('cleanup: nothing trimmed - trimming paused: settings.ini cannot be read', StrPas(MaintReport())) = 1));
+  {$ENDIF}
   LoadNew('');
 end;
 
@@ -1122,7 +1179,7 @@ begin
     OStr := TGetStr(Bind(OldLib, 'Get_Setting_Str'));
   end;
   Tidy;
-  Check('the version is 2.3.0, and no change of the settings yet (Get_Settings_Gen 0)', SettingsGen() = 0);
+  Check('no change of the settings yet (Get_Settings_Gen 0)', SettingsGen() = 0);
 
   TestSameReading;
   TestWebsiteKeys;

@@ -47,7 +47,12 @@ var
   MultiName, MultiMatch: string;
   MultiNames: array of string;
   MultiNamed: array of Boolean;
+  MultiRanks: array of Integer;
+  MultiRank: Integer;
   MultiRow: TSearchResultItem;
+  Subject: Integer;
+  SubjectName: string;
+  SubjectHead: TBinaryProfile;
   ForeignRows: TForeignRows;
   ForeignWhy: string;
 
@@ -113,9 +118,11 @@ begin
   TopLoc := '';
   MultiNames := nil;
   MultiNamed := nil;
+  MultiRanks := nil;
   SetLength(TempResults, 0);
 
   try
+    try
       { inside the try: whatever it meets, the finally below marks the search as done }
       { a time said wrong lists nothing (the commands refuse it before this; AF-21) }
       ParseVisitRange(FTask.SearchPhrase, FromT, ToT, RangeBad);
@@ -167,15 +174,17 @@ begin
                 Found := False;
                 MatchedStr := '';
                 if FTask.SearchAll then begin
+                  d := 0;
+                  { of the names that match, the closest one: it is shown, and it is the place of the row }
                   for j := 0 to Length(Profiles[i].OtherNames) - 1 do
                   begin
                     CheckStr := GetOtherDataString(Profiles[i].OtherNames[j]);
-                    if ContainsText(CheckStr, FTask.SearchPhrase) then
-                    begin
-                      Found := True;
-                      MatchedStr := CheckStr;
-                      Break;
-                    end;
+                    if not ContainsText(CheckStr, FTask.SearchPhrase) then Continue;
+                    c := NameRank(CheckStr, LowerCase(Trim(FTask.SearchPhrase)));
+                    if Found and (c >= d) then Continue;
+                    Found := True;
+                    MatchedStr := CheckStr;
+                    d := c;
                   end;
                 end else begin
                    MatchedStr := GetProfileActiveName(i);
@@ -709,12 +718,18 @@ begin
                       begin
                         SetLength(MultiNames, MultiLinks + 16);
                         SetLength(MultiNamed, MultiLinks + 16);
+                        SetLength(MultiRanks, MultiLinks + 16);
                       end;
                       for j := 0 to MultiLinks - 1 do
                       begin
                         k := StrToIntDef(FoundProfiles[j], -1);
                         MultiNamed[j] := (k >= 0) and (k < ProfileCount);
                         if MultiNamed[j] then MultiNames[j] := GetProfileActiveName(k) else MultiNames[j] := '';
+                        { "strong" puts a pair an admin has judged behind the others, as the
+                          notice at a join leaves it out }
+                        MultiRanks[j] := 0;
+                        if FTask.Kind = 1 then
+                          if VerdictOf(i, k) = VERDICT_NONE then MultiRanks[j] := 1;
                       end;
                       MultiRow.TimePlayed := Profiles[i].Profile.TimePlayed;
                       MultiRow.LastUsedDate := Profiles[i].Profile.LastPlayedTime;
@@ -729,6 +744,7 @@ begin
                 if MultiLinks = 0 then Continue;
                 c := 0;
                 d := 0;
+                MultiRank := -1;
                 SigLevel := 0;
                 MultiMatch := '';
                 for j := 0 to MultiLinks - 1 do
@@ -737,8 +753,13 @@ begin
                   { the row carries the closest of the accounts it is tied to }
                   k := LinkScoreOf(MultiName, MultiNames[j], MultiNamed[j],
                                    Integer(PtrInt(FoundProfiles.Objects[j])), LocStr, TempNameCount);
-                  if k > d then
+                  { "strong" asks only for the pairs worth telling an admin about: enough
+                    points and enough signals that agree }
+                  if FTask.Kind = 1 then
+                    if (k < Settings.MultiReportScore) or (TempNameCount < Settings.MultiMinSignals) then Continue;
+                  if (MultiRanks[j] > MultiRank) or ((MultiRanks[j] = MultiRank) and (k > d)) then
                   begin
+                    MultiRank := MultiRanks[j];
                     d := k;
                     SigLevel := TempNameCount;
                     CheckStr := LocStr;
@@ -746,11 +767,7 @@ begin
                     MultiMatch := MultiNames[j];
                   end;
                 end;
-                { "strong" asks only for the pairs worth telling an admin about: enough
-                  points and more than one signal that agrees }
-                if FTask.Kind = 1 then
-                  if (d < Settings.MultiReportScore) or (SigLevel < Settings.MultiMinSignals) then
-                    Continue;
+                if MultiRank < 0 then Continue;
                 Room;
                 TempResults[TempCount].ProfileIndex := i;
                 TempResults[TempCount].ActiveName := MultiName;
@@ -772,12 +789,22 @@ begin
                 if (i mod OPTIMIZE_COUNT = 0) then Sleep(1);
               end;
             finally FoundProfiles.Free; end;
-            { the closest pairs first, unless the admin asked for another order }
+            { the rows stand by the number of the account already; their SubIndex, by which every
+              other list is sorted there, is the closest account }
             if TempCount > 1 then
-              if FTask.SortMethod = SORT_ID_UP then
-                QuickSortBySimilarity(TempResults, 0, TempCount - 1)
+              case FTask.SortMethod of
+                SORT_CLOSEST: QuickSortBySimilarity(TempResults, 0, TempCount - 1);
+                SORT_ID_UP: ;
+                SORT_ID_DOWN:
+                  for i := 0 to TempCount div 2 - 1 do
+                  begin
+                    MultiRow := TempResults[i];
+                    TempResults[i] := TempResults[TempCount - 1 - i];
+                    TempResults[TempCount - 1 - i] := MultiRow;
+                  end;
               else
                 QuickSortResults(TempResults, 0, TempCount - 1, FTask.SortMethod);
+              end;
           end;
         TASK_CHECKD:
           begin
@@ -962,14 +989,10 @@ begin
                             EnterCriticalSection(GeoCritSec);
                             try
                                c := FindGeoIndex(CheckStr);
-                               if c <> -1 then begin
-                                  LocStr := string(GeoCache[c].Continent) + ', ' + string(GeoCache[c].Country) + ', ' + string(GeoCache[c].Region) + ', ' + string(GeoCache[c].City);
-                               end else begin
-                                  LocStr := 'Unknown';
-                               end;
+                               if c <> -1 then LocStr := PlaceText(GeoCache[c]) else LocStr := '';
                             finally LeaveCriticalSection(GeoCritSec); end;
 
-                            if LocStr <> 'Unknown' then begin
+                            if LocStr <> '' then begin
                                IdxOfLoc := LocCounts.IndexOf(LocStr);
                                if IdxOfLoc >= 0 then
                                   LocCounts.Objects[IdxOfLoc] := TObject(PtrInt(LocCounts.Objects[IdxOfLoc]) + 1)
@@ -1647,6 +1670,22 @@ begin
               ForeignLinks(FTask.TargetIndex, FOREIGN_TIES, ForeignRows, ForeignWhy);
         end;
 
+      { the account the result is about, read before the slot's lock: the game thread waits for that
+        one, and a full write may hold the profiles }
+      Subject := -1;
+      if FTask.TaskType in [TASK_STATUSA, TASK_PRIVACY, TASK_PRIVACYID] then
+      begin
+        LockProfiles;
+        try
+          if (FTask.TargetIndex >= 0) and (FTask.TargetIndex < ProfileCount) then
+          begin
+            Subject := FTask.TargetIndex;
+            SubjectName := GetProfileActiveName(Subject);
+            SubjectHead := Profiles[Subject].Profile;
+          end;
+        finally UnlockProfiles; end;
+      end;
+
       EnterCriticalSection(Contexts[FTask.PlayerID].Lock);
       try
         { the player who asked has left, or asked again: this result is nobody's any more }
@@ -1671,26 +1710,32 @@ begin
         if FTask.TaskType = TASK_STATUSA then begin
           Contexts[FTask.PlayerID].Result.MultiAccountsCount := TempCount;
           Contexts[FTask.PlayerID].Result.MultiAccountsByNameCount := TempNameCount;
-          LockProfiles;
-          try
-            if (FTask.TargetIndex >= 0) and (FTask.TargetIndex < ProfileCount) then begin
-              Contexts[FTask.PlayerID].Result.ProfileIndex := FTask.TargetIndex;
-              Contexts[FTask.PlayerID].Result.ActiveName := GetProfileActiveName(FTask.TargetIndex);
-              Contexts[FTask.PlayerID].Result.RegisterTime := Profiles[FTask.TargetIndex].Profile.RegisterTime;
-              Contexts[FTask.PlayerID].Result.LastPlayedTime := Profiles[FTask.TargetIndex].Profile.LastPlayedTime;
-              Contexts[FTask.PlayerID].Result.TimePlayed := Profiles[FTask.TargetIndex].Profile.TimePlayed;
-              Contexts[FTask.PlayerID].Result.TimeOnSpectator := Profiles[FTask.TargetIndex].Profile.TimeOnSpectator;
-            end
-            else Contexts[FTask.PlayerID].Result.ProfileIndex := -1;
-          finally UnlockProfiles; end;
-        end else if (FTask.TaskType = TASK_PRIVACY) or (FTask.TaskType = TASK_PRIVACYID) then begin
-          { without begin/end the finally below released a lock this thread does not hold }
-          LockProfiles;
-          try
-            if (FTask.TargetIndex >= 0) and (FTask.TargetIndex < ProfileCount) then Contexts[FTask.PlayerID].Result.ActiveName := GetProfileActiveName(FTask.TargetIndex);
-          finally UnlockProfiles; end;
+          Contexts[FTask.PlayerID].Result.ProfileIndex := Subject;
+        end;
+        if Subject >= 0 then begin
+          Contexts[FTask.PlayerID].Result.ActiveName := SubjectName;
+          Contexts[FTask.PlayerID].Result.RegisterTime := SubjectHead.RegisterTime;
+          Contexts[FTask.PlayerID].Result.LastPlayedTime := SubjectHead.LastPlayedTime;
+          Contexts[FTask.PlayerID].Result.TimePlayed := SubjectHead.TimePlayed;
+          Contexts[FTask.PlayerID].Result.TimeOnSpectator := SubjectHead.TimeOnSpectator;
         end;
       finally LeaveCriticalSection(Contexts[FTask.PlayerID].Lock); end;
+    except
+      { an answer all the same: that it failed (Success), not that nothing was found }
+      on E: Exception do
+      begin
+        LogEvent('the search of slot ' + IntToStr(FTask.PlayerID) + ' (task ' + IntToStr(FTask.TaskType) + ') failed: ' +
+          E.Message);
+        EnterCriticalSection(Contexts[FTask.PlayerID].Lock);
+        try
+          if Contexts[FTask.PlayerID].Gen = FTask.Gen then
+          begin
+            Contexts[FTask.PlayerID].Result := EmptyResult;
+            Contexts[FTask.PlayerID].Result.PlayerID := FTask.PlayerID;
+          end;
+        finally LeaveCriticalSection(Contexts[FTask.PlayerID].Lock); end;
+      end;
+    end;
   finally
     EnterCriticalSection(Contexts[FTask.PlayerID].Lock);
     try
@@ -1724,8 +1769,44 @@ var
   FreshVerdicts, Kept: TVerdictArray;
   Fresh: TProfileArray;
   FreshGeo: array of TGeoEntry;
-  Ok: Boolean;
+  Opened, Ok: Boolean;
   Aside: string;
+
+  procedure AddNote(const Text: string);
+  begin
+    if LoadNote <> '' then LoadNote := LoadNote + '; ';
+    LoadNote := LoadNote + Text;
+  end;
+
+  { A copy being made or a virus scan may hold the file for a moment. False, with the reason in the
+    note, when it stays out of reach. }
+  function OpenFile: Boolean;
+  const
+    TRIES = 10;
+    WAIT_MS = 200;
+  var
+    n, q: Integer;
+    Why: string;
+  begin
+    Result := False;
+    Why := '';
+    for n := 1 to TRIES do
+    begin
+      if Terminated then Exit;
+      try
+        FS := TFileStream.Create(FFilePath, fmOpenRead or fmShareDenyWrite);
+        Exit(True);
+      except
+        on E: Exception do Why := E.Message;
+      end;
+      if n < TRIES then Sleep(WAIT_MS);
+    end;
+    { 'Unable to open file "<path>": <what the system says>' }
+    q := Pos('": ', Why);
+    if q > 0 then Why := Copy(Why, q + 3, Length(Why));
+    while (Why <> '') and (Why[Length(Why)] in ['.', ' ', #13, #10]) do SetLength(Why, Length(Why) - 1);
+    AddNote('the file could not be opened (' + Why + ')');
+  end;
 
   { the file could not be read: it goes aside under a name of its own, never deleted, and so
     does its journal - the next full write would start that one again from nothing }
@@ -1734,11 +1815,20 @@ var
     Aside := FFilePath + '.unreadable-' + FormatDateTime('yyyymmdd-hhnnss', Now);
     if RenameFile(FFilePath, Aside) then
     begin
-      LoadNote := LoadNote + '; the file could not be read and was put aside as ' + ExtractFileName(Aside);
+      AddNote('the file could not be read and was put aside as ' + ExtractFileName(Aside));
       if FileExists(JournalNameFor(FFilePath)) then RenameFile(JournalNameFor(FFilePath), Aside + '.jrn');
     end
     else
-      LoadNote := LoadNote + '; the file could not be read';
+      AddNote('the file could not be read');
+  end;
+
+  { no database: the file stays untouched and nothing is saved over it until an admin looks at it }
+  procedure GiveUp;
+  begin
+    LoadFailed := True;
+    LoadError := True;
+    LoadComplete := True;
+    LoadInProgress := False;
   end;
 
   { Engine = mysql: the shared database takes the place of the file (af_shared.inc). True when
@@ -1754,11 +1844,7 @@ var
     Note: string;
   begin
     Result := SharedStart(FFilePath, AllowOffline, Note);
-    if Note <> '' then
-    begin
-      if LoadNote <> '' then LoadNote := LoadNote + '; ';
-      LoadNote := LoadNote + 'shared database: ' + Note;
-    end;
+    if Note <> '' then AddNote('shared database: ' + Note);
     if Result then
     begin
       EnterCriticalSection(JournalCS);
@@ -1824,11 +1910,13 @@ begin
     Kept := nil;
     Fresh := nil;
     FreshGeo := nil;
-    FS := TFileStream.Create(FFilePath, fmOpenRead or fmShareDenyWrite);
+    FS := nil;
+    Version := 0;
+    Opened := OpenFile;
     try
       { everything is read into Fresh first: a truncated or foreign file never replaces
         the profiles the server is working with }
-      Ok := GrabBytes(FS, Magic, SizeOf(Magic)) and (Magic = BINARY_MAGIC);
+      Ok := Opened and GrabBytes(FS, Magic, SizeOf(Magic)) and (Magic = BINARY_MAGIC);
       if Ok then
         Ok := GrabBytes(FS, Version, SizeOf(Version)) and (Version >= 1) and (Version <= BINARY_VERSION);
       if Ok then
@@ -1863,6 +1951,7 @@ begin
         fit is an incomplete reading (CutSection names it): like a file that cannot be read, the
         file stays as it is and nothing is saved over it - before, the rest went missing without
         a word and the next save made that final }
+      { (nothing of it when the file could not be opened: Ok is False then) }
       TailOk := Ok;
       CutSection := '';
       while TailOk and (FS.Size - FS.Position >= SizeOf(Cardinal)) do
@@ -1927,7 +2016,7 @@ begin
       if Ok and not TailOk and (CutSection <> '') then
       begin
         Ok := False;
-        LoadNote := LoadNote + '; the ' + CutSection + ' section of the file is cut short (incomplete reading)';
+        AddNote('the ' + CutSection + ' section of the file is cut short (incomplete reading)');
       end;
     finally FS.Free; end;
 
@@ -1954,8 +2043,9 @@ begin
         end;
       end;
       { With Engine = mirror the copy in MySQL may still hold it all: then the file is put aside
-        under a name of its own (never deleted) and written anew. }
-      if FTryMysql and not Terminated then
+        under a name of its own (never deleted) and written anew. Not for a file that is only out
+        of reach: it is good, and newer than the copy. }
+      if Opened and FTryMysql and not Terminated then
         if TryMysqlLoad(FFilePath, True) then
         begin
           PutAside;
@@ -1963,8 +2053,10 @@ begin
           LoadComplete := True; LoadInProgress := False;
           Exit;
         end;
-      { the file stays untouched and nothing is saved over it until an admin looks at it }
-      LoadError := True; LoadComplete := True; LoadInProgress := False; Exit;
+      if Opened then
+        AddNote('take the last good copy (' + ExtractFileName(FFilePath) + '.bak, or one of /storage backups)');
+      GiveUp;
+      Exit;
     end;
 
     { and on top of it whatever happened after the last full write - the decisions of the
@@ -2010,13 +2102,13 @@ begin
       SaneDate(FreshGeo[i].LastUpdated);
       { entries written before 20.09.2026 hold raw UTF-8; the same conversion repairs them,
         and text that is already converted is left alone }
-      SetGeoString(FreshGeo[i].Continent, string(FreshGeo[i].Continent));
-      SetGeoString(FreshGeo[i].Country, string(FreshGeo[i].Country));
-      SetGeoString(FreshGeo[i].Region, string(FreshGeo[i].Region));
-      SetGeoString(FreshGeo[i].City, string(FreshGeo[i].City));
-      SetGeoString(FreshGeo[i].ISP, string(FreshGeo[i].ISP));
-      SetGeoString(FreshGeo[i].ReverseDNS, string(FreshGeo[i].ReverseDNS));
-      SetGeoString(FreshGeo[i].Timezone, string(FreshGeo[i].Timezone));
+      SetKeptString(FreshGeo[i].Continent, string(FreshGeo[i].Continent));
+      SetKeptString(FreshGeo[i].Country, string(FreshGeo[i].Country));
+      SetKeptString(FreshGeo[i].Region, string(FreshGeo[i].Region));
+      SetKeptString(FreshGeo[i].City, string(FreshGeo[i].City));
+      SetKeptString(FreshGeo[i].ISP, string(FreshGeo[i].ISP));
+      SetKeptString(FreshGeo[i].ReverseDNS, string(FreshGeo[i].ReverseDNS));
+      SetKeptString(FreshGeo[i].Timezone, string(FreshGeo[i].Timezone));
     end;
     SetLength(FreshGeo, GeoN + 100);
 
@@ -2060,7 +2152,14 @@ begin
     else if Settings.JournalSeconds > 0 then
       JournalStart(FFilePath);
     LoadComplete := True; LoadInProgress := False;
-  except LoadError := True; LoadComplete := True; LoadInProgress := False; end;
+  except
+    on E: Exception do
+    begin
+      AddNote('the reading failed: ' + E.Message);
+      LogEvent('the reading of the database failed: ' + E.Message);
+      GiveUp;
+    end;
+  end;
 end;
 
 { how a full write ended: the admin who asked hears it, and the console hears a failure }
@@ -2274,24 +2373,48 @@ begin
       end;
     end;
   except
-    Failed := True;
+    on E: Exception do
+    begin
+      Failed := True;
+      LogEvent('the full write of the database failed: ' + E.Message);
+    end;
   end;
   Chunk.Free;
   SaveFinished(Failed);
   SaveDone(FFilePath, FAsker, FSession, FStarted, Failed);
 end;
 
-{ False when the slot's last search is still running (or the server is shutting down) }
+{ whether an answer of the slot is on its way (Command_Started_Task) }
+procedure MarkStartedTask(Slot: Integer; Started: Boolean);
+begin
+  EnterCriticalSection(CmdCS);
+  try
+    CmdStartedTask[Slot] := Started;
+  finally LeaveCriticalSection(CmdCS); end;
+end;
+
+const
+  { what StartSearch says }
+  SEARCH_STARTED = 0;
+  SEARCH_BUSY = 1;       { the slot's last search is still running }
+  SEARCH_STOPPING = 2;   { the server is shutting down }
+  SEARCH_GONE = 3;       { the slot is not the one that asked any more }
+
+{ ForGen: the number of the slot (TPlayerContext.Gen) when the command was taken, -1 for a search
+  that belongs to no command. A search that cannot be started raises, with the slot free again. }
 function StartSearch(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults: Integer; const SearchPhrase: string;
-  SearchAll, ComparePartial, FilterFirst, FilterLast, FilterAll: Boolean): Boolean;
+  SearchAll, ComparePartial, FilterFirst, FilterLast, FilterAll: Boolean; ForGen: Integer): Integer;
 var Task: TSearchTask; Old: TThread;
 begin
-  Result := False;
-  if (PlayerID < 1) or (PlayerID > MAX_SLOTS) then Exit;
+  if (PlayerID < 1) or (PlayerID > MAX_SLOTS) then Exit(SEARCH_GONE);
   { Cleanup collects the searches of every slot: one started after that would outlive the library }
-  if ShuttingDown then Exit;
+  if ShuttingDown then Exit(SEARCH_STOPPING);
   EnterCriticalSection(Contexts[PlayerID].Lock);
-  if Contexts[PlayerID].IsBusy or ShuttingDown then begin
+  Result := SEARCH_STARTED;
+  if ShuttingDown then Result := SEARCH_STOPPING
+  else if (ForGen >= 0) and (Contexts[PlayerID].Gen <> ForGen) then Result := SEARCH_GONE
+  else if Contexts[PlayerID].IsBusy then Result := SEARCH_BUSY;
+  if Result <> SEARCH_STARTED then begin
      LeaveCriticalSection(Contexts[PlayerID].Lock);
      Exit;
   end;
@@ -2310,25 +2433,39 @@ begin
 
   Contexts[PlayerID].IsBusy := True;
   Contexts[PlayerID].IsComplete := False;
-  Contexts[PlayerID].Result.ResultCount := 0;
-  SetLength(Contexts[PlayerID].Result.Results, 0);
+  Contexts[PlayerID].Result := EmptyResult;
   LeaveCriticalSection(Contexts[PlayerID].Lock);
 
-  if Old <> nil then begin
-    Old.Terminate;
-    Old.WaitFor;
-    Old.Free;
-  end;
+  try
+    if Old <> nil then begin
+      Old.Terminate;
+      Old.WaitFor;
+      Old.Free;
+    end;
 
-  Contexts[PlayerID].Thread := TSearchThread.Create(Task);
-  Contexts[PlayerID].Thread.Start;
-  Result := True;
+    Contexts[PlayerID].Thread := TSearchThread.Create(Task);
+    Contexts[PlayerID].Thread.Start;
+  except
+    on E: Exception do
+    begin
+      FreeAndNil(Contexts[PlayerID].Thread);
+      EnterCriticalSection(Contexts[PlayerID].Lock);
+      if Contexts[PlayerID].Gen = Task.Gen then Contexts[PlayerID].IsBusy := False;
+      LeaveCriticalSection(Contexts[PlayerID].Lock);
+      LogEvent('a search could not be started: ' + E.Message);
+      raise;
+    end;
+  end;
 end;
 
 procedure Start_Search_Task(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults: Integer; SearchPhrase: PChar; SearchAll, ComparePartial, FilterFirst, FilterLast, FilterAll: Boolean); cdecl;
 begin
-  StartSearch(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults, string(SearchPhrase), SearchAll,
-    ComparePartial, FilterFirst, FilterLast, FilterAll);
+  try
+    StartSearch(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults, string(SearchPhrase), SearchAll,
+      ComparePartial, FilterFirst, FilterLast, FilterAll, -1);
+  except
+    ExportFailed('Start_Search_Task');
+  end;
 end;
 
 function Is_Task_Complete(PlayerID: Integer): Boolean; cdecl;
@@ -2400,11 +2537,11 @@ begin
       Inc(Contexts[PlayerID].Gen);
       Contexts[PlayerID].IsComplete := False;
       Contexts[PlayerID].IsBusy := False;
-      Contexts[PlayerID].Result.ResultCount := 0;
-      SetLength(Contexts[PlayerID].Result.Results, 0);
+      Contexts[PlayerID].Result := EmptyResult;
     finally
       LeaveCriticalSection(Contexts[PlayerID].Lock);
     end;
+    MarkStartedTask(PlayerID, False);
   except
     ExportFailed('Clear_Task_Result');
   end;

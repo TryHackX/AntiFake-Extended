@@ -1,5 +1,5 @@
-AntiFake Extended 2.2.1 - example settings
-==========================================
+AntiFake Extended - example settings
+====================================
 
 Ready settings for the usual kinds of server. AntiFake does not depend on the game mode, so these
 go by what the players of a server may see and by how much the server keeps. Each file is the
@@ -28,8 +28,8 @@ privacy-strict.ini
     A server that shows a player only what is about them and keeps less: no geo lookups (no
     address leaves the server, no "joined from" line), no country table, !locate or
     !lastvisitors for players, addresses and visits kept 90 days, at most 20 addresses an
-    account, places looked up before forgotten after 30 days, and an account nobody played on
-    for two years emptied (its number stays).
+    account, places looked up before forgotten after 30 days, a month of the log deleted 90 days
+    after its end, and an account nobody played on for two years emptied (its number stays).
 
 several-servers-mysql.ini
     Several servers sharing one live MySQL or MariaDB database (Engine = mysql): a player is the
@@ -58,6 +58,7 @@ VisitKeepDays         365            365           90              365
 AddressDays           180            180           90              180
 MaxAddresses          50             50            20              50
 ProfileDays           0              0             730             0
+LogKeepDays           0              0             90              0
 Engine                local          local         local           mysql
 
 public-server.ini has every value of settings.ini. several-servers-mysql.ini also fills in
@@ -75,7 +76,7 @@ How to use one
    antifake.pas.
 3. Fill in what is yours (below).
 4. /recompile, or restart the server (restart it for several-servers-mysql.ini). The console
-   says "version 2.2.1, settings read (0 out of range, 0 unknown)"; any other number means that
+   says "version ..., settings read (0 out of range, 0 unknown)"; any other number means that
    many lines were not used and keep their built-in value.
 
 
