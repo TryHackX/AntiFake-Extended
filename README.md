@@ -341,6 +341,9 @@ loop does not make new rows: a visit from the same address is extended for
 `VisitCooldownMinutes` (10). An account keeps `VisitKeepCount` (50) visits, not older than
 `VisitKeepDays` (365); `VisitKeepCount = 0` means the most an account can keep, 200. With
 `Engine = mysql` these are the limits in effect of every server ([A website](#a-website)).
+A visit keeps its own name, address and computer: `AddressDays`, `NameDays` and `HwidDays` cut
+the lists of the account, not its visits, and the place of an address stays for `GeoKeepDays`.
+For a shorter time shorten all of them.
 
 **How sure the location is**, 0-100, starts at 100 and loses:
 
@@ -514,8 +517,11 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
 
 **The log.** `logs/antifake/antifake.log` keeps what AntiFake says in the console - the database
 read and written, new players and names, corrections, accounts tied to others, script errors -
-and every command an admin gave it, with the admin's name, one dated line each. The lines are
-written by a thread of their own, never by the game thread.
+and every command an admin gave it, with the admin's name, one dated line each. So it holds names
+of players with the numbers of their accounts, and whatever the admins typed, addresses included:
+a player who asks for their data to be removed is in it too
+([Forgetting an account](#forgetting-an-account), step 7). The lines are written by a thread of
+their own, never by the game thread.
 
 ---
 
@@ -666,9 +672,27 @@ COMMIT;
    taken back at its old time would come back.
 6. Start the servers. Each reads the database as it is: `/statusa #N` shows an empty account. Its
    number is never given to anybody else; the player gets a new account at the next join.
-7. What is left: the copies of every server (`nickreg/backup/antifake-*.dat`) until they are
-   rotated (`BackupKeep`) or deleted, the dumps of the database until they expire, and the places
-   of the addresses in `af_db_geo`, which name nobody and go after `GeoKeepDays`.
+7. What is left, on every server that used this database. Delete files only while that server is
+   stopped (step 3):
+   - `nickreg/backup/antifake-*.dat`, its copies: they go as newer ones come (`BackupKeep`). With
+     `BackupHours = 0` no newer ones come, and the old ones stay until you delete them.
+   - `nickreg/antifake.dat.bak`: a full write keeps the file it replaces, so the first one after
+     the start sets the old file aside there, the data included. It goes with the next full write
+     (`/storage save` brings that one forward).
+   - `nickreg/antifake.dat.replaced-*` and `antifake.dat.unreadable-*`, each with its `.jrn`:
+     files set aside by a restore or because they could not be read. Nothing deletes them.
+   - `logs/antifake/`, all of it: names with the number of the account, accounts tied to it, and
+     the commands of the admins with the names and addresses they typed.
+   - `logs/consolelog-*.txt`, the logs of the Soldat server itself: what AntiFake says in the
+     console, and the name, the address and the computer of every join. AntiFake never touches
+     these files.
+   - After an earlier `Engine = mirror`: the rows of that server in `af_profiles`, `af_other`,
+     `af_visits`, `af_steam`, `af_links` and `af_geo`. Delete them by `server_id`, and only when
+     the server does not use `mirror` any more.
+   - The dumps of the database and the copies of the whole server, until they expire: a restore
+     of an older one brings the data back, so keep the date and the number of the account, and
+     repeat these steps after it.
+   - The places of the addresses in `af_db_geo`: they name nobody and go after `GeoKeepDays`.
 
 ### Both
 
