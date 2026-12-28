@@ -37,8 +37,11 @@ uses
 
 {$I af_types.inc}
 {$I af_settings.inc}
+{$I af_index.inc}
+{$I af_retention.inc}
 {$I af_util.inc}
 {$I af_geo.inc}
+{$I af_visits.inc}
 {$I af_profiles.inc}
 {$I af_match.inc}
 {$I af_steam.inc}
@@ -855,8 +858,6 @@ begin
     VisitPlaces;
     GeoPauses;
     SteamQuestions;
-    Written.LineBreak := EOL;
-    WriteRaw('MANIFEST.txt', '; AntiFake Extended 2.2.0 - the fixtures of affixture: the file and its size' + EOL + Written.Text);
     WriteLn(Format('%d files written to %s', [Written.Count, OutDir]));
   finally
     Written.Free;

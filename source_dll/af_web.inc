@@ -6,7 +6,7 @@
   requests a website leaves in af_web_requests: a change of settings.ini of one server, a value
   every server of the database takes (af_web_shared), the decision of an admin about two accounts
   and the retirement of a server that is gone. It also reads what the other servers published,
-  for the limits in effect here (af_settings.inc).
+  for the limits in effect here (af_retention.inc).
 
   All of it runs on the exchange thread, after an exchange that went through (SharedRound), on the
   connection of that exchange, never on the game thread. Every step has a try/except of its own
@@ -481,7 +481,7 @@ end;
 { The limits of the other servers: every server that joined the database (joined_<id>) and is not
   retired (retired_<id> = 1) has published its own in af_web_servers.retention, and a website may
   have set values for all of them in af_web_shared; the limits in effect here keep at least what
-  each of them keeps (af_settings.inc). A server without its limits holds the cutting. Also the
+  each of them keeps (af_retention.inc). A server without its limits holds the cutting. Also the
   shared values themselves, for WebSharedApply. False when the database could not say. }
 function WebReadPeers(C: TMyConnection): Boolean;
 var

@@ -2,6 +2,13 @@
   AntiFake Extended - text, addresses and the small things everything else uses.
   --------------------------------------------------------------------------------------- }
 
+{ the letters of Latin Extended-A written with the closest plain letter, in codepoint order
+  from U+0100; the few that CP1252 really has are handled separately below }
+const
+  LATIN_A_PLAIN =
+    'AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlL' +
+    'lLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs';
+
 { The code page of the text the library keeps and draws its tables in, one byte a letter: the
   Central European one when the names of the players come in it (MysqlCodepage = 1250, every
   Polish letter has its byte there), else the Western one. The game console draws one byte per

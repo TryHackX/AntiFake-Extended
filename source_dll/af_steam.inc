@@ -411,7 +411,8 @@ begin
   end;
 end;
 
-{ and back again; False when the bytes do not hold a whole profile }
+{ the profile in the bytes of SharedPackData, Index its Number; False when they do not hold a whole
+  one }
 function UnpackProfile(const Data: AnsiString; var Index: Integer; var P: TProfileData): Boolean;
 var
   Pos: Integer;
@@ -591,10 +592,9 @@ end;
   threshold, so it is always said. A shared address is much weaker - a house, a dormitory, a
   cafe, a whole block behind one address - and alone it is not worth a word; together with a
   name that is nearly the same it is. A network is weaker still.
-  Signals counts how many of them agree, for admins who want more than one before hearing.
-  The caller holds ProfilesCritSec. }
+  Signals counts how many of them agree, for admins who want more than one before hearing. }
 { the score of a link from what ties the two accounts and their names (Named: both names are
-  known); the caller may hold no lock }
+  known); no account is read, so the caller needs no lock }
 function LinkScoreOf(const NameA, NameB: string; Named: Boolean; Bits: Integer;
   var Reasons: string; var Signals: Integer): Integer;
 var

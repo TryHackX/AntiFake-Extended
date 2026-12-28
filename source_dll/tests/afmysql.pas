@@ -629,6 +629,9 @@ begin
   { ---- 4. Engine = mirror, the file cannot be read: the copy saves the day, the file is put aside ---- }
   MysqlTick(True);
   Check('another copy is written', WaitMirror);
+  { the file once more, after the copy: a copy newer than the file is read without a look at the file }
+  StartSave(PChar(DbPath));
+  WaitSave;
   { a file another program holds is not a broken one: the copy does not take its place }
   Held := TFileStream.Create(DbPath, fmOpenRead or fmShareExclusive);
   try

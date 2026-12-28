@@ -2,6 +2,219 @@
   AntiFake Extended - the accounts: what is in one, how one is found and what a login writes.
   --------------------------------------------------------------------------------------- }
 
+{ the caller holds ProfilesCritSec }
+procedure RebuildProfileIndexes;
+var
+  i, j: Integer;
+  Key: string;
+begin
+  if (SteamIndex = nil) or (HwidIndex = nil) or (IpIndex = nil) or (Net24Index = nil) then Exit;
+  SteamIndex.Sorted := False;
+  HwidIndex.Sorted := False;
+  IpIndex.Sorted := False;
+  Net24Index.Sorted := False;
+  SteamIndex.Clear;
+  HwidIndex.Clear;
+  IpIndex.Clear;
+  Net24Index.Clear;
+  for i := 0 to ProfileCount - 1 do
+  begin
+    for j := 0 to Length(Profiles[i].OtherSteams) - 1 do
+    begin
+      Key := GetOtherDataString(Profiles[i].OtherSteams[j]);
+      if Key <> '' then SteamIndex.AddObject(Key, TObject(PtrInt(i)));
+    end;
+    for j := 0 to Length(Profiles[i].OtherHWIDs) - 1 do
+    begin
+      Key := GetOtherDataString(Profiles[i].OtherHWIDs[j]);
+      if Key <> '' then HwidIndex.AddObject(Key, TObject(PtrInt(i)));
+    end;
+    for j := 0 to Length(Profiles[i].OtherIPs) - 1 do
+    begin
+      Key := GetOtherDataString(Profiles[i].OtherIPs[j]);
+      if Key <> '' then
+      begin
+        IpIndex.AddObject(Key, TObject(PtrInt(i)));
+        Net24Index.AddObject(Net24Of(Key), TObject(PtrInt(i)));
+      end;
+    end;
+  end;
+  SteamIndex.Sorted := True;
+  HwidIndex.Sorted := True;
+  IpIndex.Sorted := True;
+  Net24Index.Sorted := True;
+end;
+
+{ nothing is left of this profile: the list skips it and the next new player takes the slot.
+  the caller holds ProfilesCritSec }
+function ProfileIsEmpty(Index: Integer): Boolean;
+begin
+  Result := (Index >= 0) and (Index < ProfileCount) and
+            (Length(Profiles[Index].OtherNames) = 0) and (Length(Profiles[Index].OtherSteams) = 0) and
+            (Length(Profiles[Index].OtherHWIDs) = 0) and (Length(Profiles[Index].OtherIPs) = 0);
+end;
+
+{ whether an account other than Index has this address; the caller holds ProfilesCritSec }
+function AddressOfOthers(const IP: string; Index: Integer): Boolean;
+var
+  j: Integer;
+begin
+  j := IndexFirst(IpIndex, IP);
+  while (j >= 0) and (j < IpIndex.Count) and (IpIndex[j] = IP) do
+  begin
+    if Integer(PtrInt(IpIndex.Objects[j])) <> Index then Exit(True);
+    Inc(j);
+  end;
+  Result := False;
+end;
+
+{ the addresses of account Index (P, what it holds or held) that no other one has; the caller
+  holds ProfilesCritSec }
+procedure OwnAddresses(const P: TProfileData; Index: Integer; Into: TStringList);
+
+  procedure One(const IP: string);
+  begin
+    if (IP <> '') and not AddressOfOthers(IP, Index) then Into.Add(IP);
+  end;
+
+var
+  k: Integer;
+begin
+  for k := 0 to High(P.OtherIPs) do One(GetOtherDataString(P.OtherIPs[k]));
+  for k := 0 to High(P.Visits) do One(string(P.Visits[k].IP));
+end;
+
+{ The places of addresses nobody has any more go out of the memory, and so out of the file; with
+  FromDatabase they go out of the shared database too, with the next exchange. }
+procedure ForgetPlaces(Addresses: TStringList; FromDatabase: Boolean);
+var
+  k, g, P: Integer;
+begin
+  EnterCriticalSection(GeoCritSec);
+  try
+    for k := 0 to Addresses.Count - 1 do
+    begin
+      if FromDatabase and SharedOn then SharedGeoGone.Add(Addresses[k]);
+      g := FindGeoIndex(Addresses[k]);
+      if g < 0 then Continue;
+      IndexRemove(GeoIndex, Addresses[k], g);
+      { the last one takes its place }
+      Dec(GeoCount);
+      if g = GeoCount then Continue;
+      GeoCache[g] := GeoCache[GeoCount];
+      P := IndexFirst(GeoIndex, string(GeoCache[g].IP));
+      if P >= 0 then GeoIndex.Objects[P] := TObject(PtrInt(g));
+    end;
+  finally LeaveCriticalSection(GeoCritSec); end;
+end;
+
+function GetProfileActiveName(Index: Integer): string;
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    Result := Copy(Profiles[Index].Profile.ActiveName, 1, Profiles[Index].Profile.ActiveNameLen)
+  else Result := '';
+end;
+
+procedure SetProfileActiveName(Index: Integer; const Value: string);
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    with Profiles[Index].Profile do PutText(ActiveName, ActiveNameLen, MAX_STRING_LEN, Value);
+end;
+
+function GetProfileActiveSteam(Index: Integer): string;
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    Result := Copy(Profiles[Index].Profile.ActiveSteam, 1, Profiles[Index].Profile.ActiveSteamLen)
+  else Result := '';
+end;
+
+procedure SetProfileActiveSteam(Index: Integer; const Value: string);
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    with Profiles[Index].Profile do PutText(ActiveSteam, ActiveSteamLen, High(ActiveSteam), Value);
+end;
+
+function GetProfileActiveHWID(Index: Integer): string;
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    Result := Copy(Profiles[Index].Profile.ActiveHWID, 1, Profiles[Index].Profile.ActiveHWIDLen)
+  else Result := '';
+end;
+
+procedure SetProfileActiveHWID(Index: Integer; const Value: string);
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    with Profiles[Index].Profile do PutText(ActiveHWID, ActiveHWIDLen, High(ActiveHWID), Value);
+end;
+
+function GetProfileActiveIP(Index: Integer): string;
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    Result := Copy(Profiles[Index].Profile.ActiveIP, 1, Profiles[Index].Profile.ActiveIPLen)
+  else Result := '';
+end;
+
+procedure SetProfileActiveIP(Index: Integer; const Value: string);
+begin
+  if (Index >= 0) and (Index < ProfileCount) then
+    with Profiles[Index].Profile do PutText(ActiveIP, ActiveIPLen, High(ActiveIP), Value);
+end;
+
+function ContainsText(const AText, ASubText: string): Boolean;
+begin
+  Result := Pos(LowerCase(ASubText), LowerCase(AText)) > 0;
+end;
+
+procedure QuickSortResults(var Arr: array of TSearchResultItem; Left, Right, SortMethod: Integer);
+var I, J: Integer; Pivot, Temp: TSearchResultItem;
+  function Compare(const A, B: TSearchResultItem): Integer;
+  begin
+    case SortMethod of
+      SORT_ID_UP: Result := A.SubIndex - B.SubIndex;
+      SORT_ID_DOWN: Result := B.SubIndex - A.SubIndex;
+      SORT_COUNT_UP: Result := Sign(A.LoginCount - B.LoginCount);
+      SORT_COUNT_DOWN: Result := Sign(B.LoginCount - A.LoginCount);
+      SORT_TIME_UP: Result := Sign(A.TimePlayed - B.TimePlayed);
+      SORT_TIME_DOWN: Result := Sign(B.TimePlayed - A.TimePlayed);
+      SORT_LATEST_UP: Result := Sign(A.LastUsedDate - B.LastUsedDate);
+      SORT_LATEST_DOWN: Result := Sign(B.LastUsedDate - A.LastUsedDate);
+      SORT_FIRST_UP: Result := Sign(A.FirstUsedDate - B.FirstUsedDate);
+      SORT_FIRST_DOWN: Result := Sign(B.FirstUsedDate - A.FirstUsedDate);
+    else Result := 0;
+    end;
+  end;
+begin
+  if Left >= Right then Exit;
+  I := Left; J := Right; Pivot := Arr[(Left + Right) div 2];
+  repeat
+    while Compare(Arr[I], Pivot) < 0 do Inc(I);
+    while Compare(Arr[J], Pivot) > 0 do Dec(J);
+    if I <= J then begin Temp := Arr[I]; Arr[I] := Arr[J]; Arr[J] := Temp; Inc(I); Dec(J); end;
+  until I > J;
+  if Left < J then QuickSortResults(Arr, Left, J, SortMethod);
+  if I < Right then QuickSortResults(Arr, I, Right, SortMethod);
+end;
+
+{ the closest names first (NameRank, kept in Similarity), then the one that played last }
+procedure QuickSortByRank(var Arr: array of TSearchResultItem; Left, Right: Integer);
+var I, J: Integer; Pivot, Temp: TSearchResultItem;
+  function Before(const A, B: TSearchResultItem): Boolean;
+  begin
+    if A.Similarity <> B.Similarity then Result := A.Similarity < B.Similarity
+    else Result := A.LastUsedDate > B.LastUsedDate;
+  end;
+begin
+  if Left >= Right then Exit;
+  I := Left; J := Right; Pivot := Arr[(Left + Right) div 2];
+  repeat
+    while Before(Arr[I], Pivot) do Inc(I);
+    while Before(Pivot, Arr[J]) do Dec(J);
+    if I <= J then begin Temp := Arr[I]; Arr[I] := Arr[J]; Arr[J] := Temp; Inc(I); Dec(J); end;
+  until I > J;
+  if Left < J then QuickSortByRank(Arr, Left, J);
+  if I < Right then QuickSortByRank(Arr, I, Right);
+end;
+
 { An entry is one the account still uses when it is the one it played with last, or when it was used
   inside the last ActiveDays days. The stored IsActive is 1 for everything ever written, so it
   cannot say that. With ActiveDays = 0 everything counts. }

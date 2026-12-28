@@ -12,16 +12,22 @@ uses
   views and the commands come last, after everything they draw from exists. }
 {$I af_types.inc}
 {$I af_settings.inc}
+{$I af_index.inc}
+{$I af_retention.inc}
 {$I af_util.inc}
 {$I af_geo.inc}
+{$I af_visits.inc}
 {$I af_profiles.inc}
 {$I af_match.inc}
 {$I af_steam.inc}
 {$I af_store.inc}
+{$I af_search.inc}
+{$I af_file.inc}
 {$I af_tasks.inc}
 { settings.ini changed from a website, and the website beside the shared database }
 {$I af_setedit.inc}
 {$I af_exports.inc}
+{$I af_stop.inc}
 {$I af_web.inc}
 
 { ---------------- everything the players see ----------------
