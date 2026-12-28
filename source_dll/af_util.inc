@@ -28,6 +28,10 @@ begin
   if Length(S) > 0 then Move(S[1], Result[1], Length(S));
 end;
 
+{ ip-api.com answers in UTF-8 and the game console draws one byte per character. Text is converted
+  once, when it is stored: the Latin-1 range keeps its byte, the handful of characters CP1252 adds
+  get theirs, everything else is written with the closest plain letter (and an unknown sign
+  becomes '?'). }
 function Utf8ToConsole(const S: string): string;
 var
   i, Len, CP, Extra, Start: Integer;
@@ -156,9 +160,9 @@ begin
 end;
 
 { A text the library keeps (a Steam name) on its way out again. It is in the code page of the
-  console already, and a second Utf8ToConsole broke it: with 1250 the bytes of E-ogonek and
-  Z-dot ($CA $AF) read as one UTF-8 letter that no console has, and "W" + those two came out as
-  "W?". A run of bytes is converted only when it is UTF-8 in its shortest form and comes out as
+  console already, and a second Utf8ToConsole would break it: with 1250 the bytes of E-ogonek and
+  Z-dot ($CA $AF) read as one UTF-8 letter that no console has, and "W" + those two would come out
+  as "W?". A run of bytes is converted only when it is UTF-8 in its shortest form and comes out as
   something the console can draw - a name an older version kept as raw UTF-8 is still converted. }
 function KeptToConsole(const S: string): string;
 var
@@ -211,6 +215,18 @@ begin
   end;
 end;
 
+{ Value into a text field of an account, the rest zeros: at most Most letters of it, and Len says how
+  many }
+procedure PutText(var Field: array of Char; out Len: Word; Most: Integer; const Value: string);
+var
+  n: Integer;
+begin
+  n := Min(Length(Value), Most);
+  FillChar(Field, Length(Field), 0);
+  if n > 0 then Move(Value[1], Field, n);
+  Len := n;
+end;
+
 { V into a field, cut to its length. The answer of the lookup comes over plain HTTP, and the
   country goes out to every player in "joined from": a line break or another control character (JSON
   lets \n and \r through as such) is a space here, in the tables of the admins and in the database. }
@@ -258,12 +274,6 @@ begin
     ((A = 172) and (B >= 16) and (B <= 31)) or ((A = 169) and (B = 254)) or ((A = 100) and (B >= 64) and (B <= 127));
 end;
 
-{ StartGeoLookup (af_geo.inc) starts a lookup unless the address is local, a lookup for it is
-  running, it failed a short while ago or enough lookups are running already. Before, every call
-  started a new thread, and the script asks 60 times a second until the address is located: for
-  addresses that cannot be located that was up to 1800 threads and web requests per join, which
-  could exhaust the memory of the 32-bit server and crash it. }
-
 { one line for a slot that is not waiting for a command: how something that ran in the
   background ended. Slot 0 is every admin in the game and the console. Any thread may call it;
   the script prints it on its next tick. }
@@ -304,8 +314,42 @@ begin
   end;
 end;
 
-{ one profile as bytes, in the layout of PackProfile (the number in front is 0) }
-function SharedPackData(const P: TProfileData): AnsiString;
+{ the list of an account by its kind (KIND_NAME to KIND_IP; nil for anything else) }
+function OtherListOf(var P: TProfileData; Kind: Integer): POtherList;
+begin
+  case Kind of
+    KIND_NAME: Result := @P.OtherNames;
+    KIND_STEAM: Result := @P.OtherSteams;
+    KIND_HWID: Result := @P.OtherHWIDs;
+    KIND_IP: Result := @P.OtherIPs;
+  else Result := nil;
+  end;
+end;
+
+{ and the index its values are looked up in; the names have none }
+function OtherIndexOf(Kind: Integer): TStringList;
+begin
+  case Kind of
+    KIND_STEAM: Result := SteamIndex;
+    KIND_HWID: Result := HwidIndex;
+    KIND_IP: Result := IpIndex;
+  else Result := nil;
+  end;
+end;
+
+{ the counts in the head of an account follow its lists }
+procedure CountOthers(const P: TProfileData; var Head: TBinaryProfile);
+begin
+  Head.OtherNamesCount := Length(P.OtherNames);
+  Head.OtherSteamsCount := Length(P.OtherSteams);
+  Head.OtherHWIDsCount := Length(P.OtherHWIDs);
+  Head.OtherIPsCount := Length(P.OtherIPs);
+end;
+
+{ Everything in one account as bytes: Number, the head, the four lists, the visits and Steam. Number
+  is the account in a record of the journal, and 0 in the shared database and what is compared with
+  it. }
+function SharedPackData(const P: TProfileData; Number: Integer = 0): AnsiString;
 var
   Buf: TMemoryStream;
   n, k: Integer;
@@ -324,13 +368,9 @@ begin
   Result := '';
   Buf := TMemoryStream.Create;
   try
-    n := 0;
-    Buf.Write(n, SizeOf(n));
+    Buf.Write(Number, SizeOf(Number));
     Head := P.Profile;
-    Head.OtherNamesCount := Length(P.OtherNames);
-    Head.OtherSteamsCount := Length(P.OtherSteams);
-    Head.OtherHWIDsCount := Length(P.OtherHWIDs);
-    Head.OtherIPsCount := Length(P.OtherIPs);
+    CountOthers(P, Head);
     Buf.Write(Head, SizeOf(TBinaryProfile));
     PutList(P.OtherNames);
     PutList(P.OtherSteams);
@@ -533,8 +573,8 @@ type
     Played, Spectator: Int64;
     At: Double;
   end;
-  { AF-11: one sample of Add_Time_Sample - the seconds of an account, of its name, Steam id,
-    computer and address, and its visit - waits whole, with the moment it was taken }
+  { one sample of Add_Time_Sample - the seconds of an account, of its name, Steam id, computer and
+    address, and its visit - waits whole, with the moment it was taken }
   TPendingSample = record
     Index, Played, Spectator, Conf: Integer;
     Flags: Byte;
@@ -635,12 +675,12 @@ end;
 
 { ---------------- the profiles: the game thread goes first ----------------
 
-  A critical section is not fair. A worker that walks the profiles gives the lock back after
-  every profile and takes it again at once; the game thread, woken up for its turn, finds it
-  taken again and goes back to sleep, and a join waited hundreds of milliseconds for a /multi or
-  a full write. So while the game thread waits (GameWants), a worker that is about to take the
-  lock lets it go first - at most 20 ms, so nothing can hang on it. A worker that holds the lock
-  already (ProfilesDepth) never waits: the game thread could be waiting for exactly that. }
+  A critical section is not fair. A worker that walks the profiles gives the lock back after every
+  profile and takes it again at once; the game thread, woken up for its turn, finds it taken again
+  and goes back to sleep, and a join would wait hundreds of milliseconds for a /multi or a full
+  write. So while the game thread waits (GameWants), a worker that is about to take the lock lets it
+  go first - at most 20 ms, so nothing can hang on it. A worker that holds the lock already
+  (ProfilesDepth) never waits: the game thread could be waiting for exactly that. }
 
 var
   GameThread: TThreadID = TThreadID(0);   { the server's thread: the script calls from it }
@@ -706,6 +746,21 @@ begin
     Result := GrabLock(ProfilesCritSec, Millis);
   end;
   if Result then TakenProfiles;
+end;
+
+{ the first two numbers of an address: all that anybody but an admin gets of somebody else's }
+function MaskedAddress(const IP: string): string;
+var
+  i, Dots: Integer;
+begin
+  Dots := 0;
+  for i := 1 to Length(IP) do
+    if IP[i] = '.' then
+    begin
+      Inc(Dots);
+      if Dots = 2 then Exit(Copy(IP, 1, i) + '*.*');
+    end;
+  Result := '*';
 end;
 
 { ---------------- when a file was written ---------------- }
@@ -777,16 +832,30 @@ function AfWaitForObject(Handle: THandle; Millis: LongWord): LongWord; stdcall;
   external 'kernel32.dll' name 'WaitForSingleObject';
 {$ENDIF}
 
-{ True when the thread has finished, or is not there any more. When a process ends, Windows
-  ends every other thread before it unloads the library, and such a thread never says it has
-  finished: every wait of the unload for it ran to its full length (40 seconds for the
-  background alone). Its handle says it has ended, and waiting for it then returns at once. }
+{ True when the thread has finished, or is not there any more. When a process ends, Windows ends
+  every other thread before it unloads the library, and such a thread never says it has finished: a
+  wait of the unload for that would run to its full length. Its handle says it has ended, and
+  waiting for it then returns at once. }
 function ThreadGone(T: TThread): Boolean;
 begin
   Result := T.Finished;
   {$IFDEF WINDOWS}
   if not Result then Result := AfWaitForObject(T.Handle, 0) = 0;
   {$ENDIF}
+end;
+
+{ True when T has ended within Millis (and has been waited for, so it can be freed) }
+function ThreadEnded(T: TThread; Millis: Int64): Boolean;
+var
+  Deadline: QWord;
+begin
+  Result := True;
+  if T = nil then Exit;
+  if Millis < 0 then Millis := 0;
+  Deadline := GetTickCount64 + QWord(Millis);
+  while not ThreadGone(T) and (GetTickCount64 < Deadline) do Sleep(10);
+  Result := ThreadGone(T);
+  if Result then T.WaitFor;
 end;
 
 { frees the threads that have finished, at most MaxFree of them (the game thread frees a few a
@@ -1053,9 +1122,9 @@ begin
   finally Batch.Free; end;
 end;
 
-{ A log line holds no control characters: names and addresses of players come into it, and an
-  escape sequence of a terminal (ESC [ ...) in one of them moved the cursor and painted over the
-  lines before it for whoever read the log with cat or tail. The line end is added by the writer. }
+{ A log line holds no control characters: names and addresses of players come into it, and an escape
+  sequence of a terminal (ESC [ ...) in one of them would move the cursor and paint over the lines
+  before it for whoever reads the log with cat or tail. The line end is added by the writer. }
 function LogSafe(const Line: string): string;
 var
   k: Integer;

@@ -4,7 +4,7 @@ library antifake_dll;
 
 uses
   {$IFDEF UNIX}cthreads, BaseUnix, Unix,{$ENDIF}
-  SysUtils, Classes, Math, DateUtils, Process, dynlibs, fphttpclient, ssockets, fpjson, jsonparser, crc, mysqlwire;
+  SysUtils, Classes, Math, DateUtils, Process, dynlibs, fphttpclient, ssockets, fpjson, jsonparser, crc, bufstream, mysqlwire;
 
 { ---------------- the library, module by module ----------------
 
@@ -19,49 +19,45 @@ uses
 {$I af_steam.inc}
 {$I af_store.inc}
 {$I af_tasks.inc}
-{ 2.2.0: settings.ini changed from a website, and the website beside the shared database }
+{ settings.ini changed from a website, and the website beside the shared database }
 {$I af_setedit.inc}
 {$I af_exports.inc}
 {$I af_web.inc}
 
 { ---------------- everything the players see ----------------
 
-  Five files, in the order they need each other: the letters and the buffer, the small
-  lookups and the rules of who may ask what, the tables of a finished search, the views
-  that answer at once, and the door the script knocks on. }
+  In the order they need each other: the letters and the buffer, the small lookups and the
+  rules of who may ask what, the tables of a finished search, the views that answer at once,
+  the removal of an account, and the door the script knocks on. }
 {$I af_text.inc}
 {$I af_commands.inc}
 {$I af_views.inc}
 {$I af_dispatch.inc}
+{$I af_forget.inc}
 {$I af_run.inc}
 
 exports
   Start_Search_Task, Is_Task_Complete, Is_Task_In_Progress, Select_Task_Result,
-  Get_Result_Player_ID, Get_Result_Task_Type, Get_Result_Kind, Get_Result_Sort_Method,
-  Get_Result_Count, Get_Result_Execution_Time, Get_Result_Item_Index, Get_Result_Item_SubIndex,
-  Get_Result_Item_String, Get_Result_Item_LoginCount, Get_Result_Item_TimePlayed,
-  Get_Result_Item_FirstUsedDate, Get_Result_Item_LastUsedDate, Get_Result_Item_NamesCount,
-  Get_Result_Item_SteamsCount, Get_Result_Item_HWIDsCount, Get_Result_Item_IPsCount,
-  Get_Result_Active_Name, Get_Result_Item_ActiveName, Get_Result_Profile_Index, Get_Result_Register_Time,
-  Get_Result_Last_Played_Time, Get_Result_Time_Played, Get_Result_Time_On_Spectator,
-  Get_Result_Multi_Accounts_Count, Get_Result_Multi_Accounts_ByName_Count, Get_Result_Item_MatchType, Clear_Task_Result,
+  Get_Result_Count, Get_Result_Item_Index, Get_Result_Item_String, Get_Result_Item_LoginCount,
+  Get_Result_Item_TimePlayed, Get_Result_Item_FirstUsedDate, Get_Result_Item_LastUsedDate,
+  Get_Result_Item_IPsCount, Get_Result_Item_ActiveName, Get_Result_Item_Similarity, Clear_Task_Result,
   Start_Load_Binary, Is_Load_Complete, Is_Load_Error, Is_Load_In_Progress,
   Load_Settings, Get_Setting_Int, Get_Setting_Str, Run_Maintenance, Get_Maintenance_Report, Utf8_To_Console,
-  Visit_Note, Get_Visit_Count, Get_Result_Item_Location, Get_Result_Item_Confidence, Get_Result_Item_Flags,
+  Visit_Note, Get_Visit_Count,
   Steam_Note, Steam_Tick, Get_Steam_Info, Get_Steam_Status,
   Journal_Flush, Journal_Final, Get_Journal_Status, Get_Backup_List, Restore_Backup,
   Mysql_Tick, Get_Mysql_Status, Get_Load_Note, Notice_Line, Admin_Warning, Start_Save_For, Save_After_Load,
   { the door the script knocks on, and the lines it reads back }
-  Run_Command, Command_Busy, Command_Started_Task, Out_Count, Out_Line, Out_Color, Out_Clear, Out_Drop,
+  Run_Command, Command_Busy, Command_Started_Task, Out_Count, Out_Line, Out_Color, Out_Drop,
   Set_Online, Clear_Online, Render_Result, Multi_Notice, Log_Line,
   Get_Multi_Links, Set_Multi_Verdict, Get_Multi_Verdict, Get_Multi_Stats,
   Get_Profile_Count, Get_Profile_Active_Name, Get_Profile_Active_Steam, Get_Profile_Active_HWID,
   Get_Profile_Register_Time, Get_Profile_Last_Played, Get_Profile_Time_Played, Get_Profile_Time_Spectator,
-  Add_Profile_Time, Update_Other_Time, Update_Other_Time_Value, Find_Profile_By_Name, Find_Profile_By_Steam, Find_Profile_By_HWID,
+  Add_Profile_Time, Update_Other_Time_Value, Find_Profile_By_Steam, Find_Profile_By_HWID,
   Login_Player, Get_Login_Result, Rollback_Profile_Changes, Count_Login_Rest, Add_Time_Sample,
   Start_Save_Binary, Is_Save_Complete, Is_Save_Error, Is_Save_In_Progress, Cleanup,
-  Get_Result_Item_Similarity, Check_And_Update_Geo, Get_Geo_String, Get_Geo_Join_String, Get_Result_Item_Risk, Get_Result_Top_Locations,
-  { 2.2.0: the website }
+  Check_And_Update_Geo, Get_Geo_String, Get_Geo_Join_String,
+  { the website }
   Set_Server_Info, Get_Settings_Gen, Get_Settings_Json, Settings_Edit_Preview, Retention_Preview;
 
 var i: Integer;
@@ -99,6 +95,7 @@ initialization
   InitCriticalSection(SharedCS);
   InitCriticalSection(SharedDiskCS);
   SharedGeoNew := TStringList.Create;
+  SharedGeoGone := TStringList.Create;
   InitCriticalSection(NoticeCS);
   NoticeList := TStringList.Create;
   InitCriticalSection(BgCS);
@@ -175,10 +172,11 @@ finalization
   GeoPending.Free;
   GeoFailed.Free;
   FreeAndNil(SharedGeoNew);
+  FreeAndNil(SharedGeoGone);
   DoneCriticalSection(SharedCS);
   DoneCriticalSection(SharedDiskCS);
   { the rest of what the start made: a script that is loaded again (/recompile) gets a fresh
-    library, and these were left behind by every old one }
+    library, and these would be left behind by every old one }
   for i := 0 to MAX_SLOTS do FreeAndNil(Outp[i].Lines);
   FreeAndNil(NoticeList);
   FreeAndNil(SteamQueue);

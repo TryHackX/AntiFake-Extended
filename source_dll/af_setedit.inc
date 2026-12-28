@@ -1,5 +1,5 @@
 { ---------------------------------------------------------------------------------------
-  AntiFake Extended - settings.ini changed from a website (2.2.0).
+  AntiFake Extended - settings.ini changed from a website.
 
   The website never writes the file: it leaves a request in af_web_requests, and the exchange
   thread of the game server (af_web.inc) takes it. What it may ask is on one list below - 33
@@ -817,7 +817,7 @@ begin
         raise EInOutError.Create('cannot set the rights of ' + Tmp);
       {$ENDIF}
       if Data <> '' then F.WriteBuffer(Data[1], Length(Data));
-      { AF-29: not on the disk - the old file stays }
+      { not on the disk: the old file stays }
       if not SyncFileHandle(F.Handle) then
         raise EInOutError.Create('cannot put ' + Tmp + ' on the disk');
     finally
@@ -873,9 +873,9 @@ end;
 { The old file kept as antifake-settings-YYYYMMDD-HHNNSS-NN.ini (only the owner reads it), the
   oldest ones over AF_SETTINGS_COPIES go - the oldest by the date, the time and the number of the
   name: with "-2" after a name without a number, and "-10" before "-2", a newer copy of the same
-  second could go first (AF220-09). The copy just made always stays, also when copies of a clock
-  that went back have later names. Other files of the folder are never touched. Path: the copy;
-  False when it could not be written. }
+  second could go first. The copy just made always stays, also when copies of a clock that went back
+  have later names. Other files of the folder are never touched. Path: the copy; False when it could
+  not be written. }
 function AfKeepSettingsCopy(const Text: AnsiString; out Path: string): Boolean;
 var
   Dir, Stamp: string;
@@ -931,7 +931,7 @@ var
 begin
   for k := 0 to High(AF_SETTINGS_ALLOWED) do
     if AfSetGet(Settings, k) <> AfSetGet(Fresh, k) then AfSetPut(Settings, k, AfSetGet(Fresh, k));
-  { AF-01: the limits of the file as it is now - a fixed one ends the hold of the cutting }
+  { the limits of the file as it is now - a fixed one ends the hold of the cutting }
   Settings.RetTypo := Fresh.RetTypo;
   Settings.RetBad := Fresh.RetBad;
   InterLockedIncrement(SettingsGen);
@@ -992,7 +992,7 @@ begin
     Item := Item + ', "value": ' + AfJsonStr(AfSetText(k, AfSetGet(F, k))) + ', "set": ' +
       BoolToStr(IsSet[k], 'true', 'false') + ', "def": ' + AfJsonStr(AfSetText(k, M.Def)) + ', "class": ';
     if M.Shared then Item := Item + '"W"' else Item := Item + '"S"';
-    { the floor this server holds a request to: the one in use (AF220-07) }
+    { the floor this server holds a request to: the one in use }
     if M.Floor = AF_FLOOR_DAYS then Item := Item + ', "floor": ' + IntToStr(Settings.WebRetentionFloor)
     else if M.Floor = AF_FLOOR_COUNT then Item := Item + ', "floor": ' + IntToStr(AF_FLOOR_COUNT_MIN);
     Item := Item + '}';

@@ -80,8 +80,8 @@ begin
   Result := Round((Jaro + (Prefix * 0.1 * (1.0 - Jaro))) * 100.0);
 end;
 
-{ the words of a name, sorted and put back together: "red wolf" and "wolf red" are the same
-  player, "abc" and "cba" are not (sorting the letters made every anagram a perfect match) }
+{ the words of a name, sorted and put back together: "red wolf" and "wolf red" are the same player,
+  "abc" and "cba" are not (sorting the letters would make every anagram a perfect match) }
 function SortTokens(const S: string): string;
 var
   Parts: TStringList;
@@ -165,7 +165,7 @@ begin
   Result := PChar(TempStringResult);
 end;
 
-{ S1885850061 -> 76561198146115789, and a 64-bit number is left as it is }
+{ S1234567890 -> 76561199194833618, and a 64-bit number is left as it is }
 function SteamToId64(const S: string): string;
 var
   T: string;
@@ -191,6 +191,3 @@ begin
   if V > STEAM_ID_BASE then V := V - STEAM_ID_BASE;
   Result := 'S' + IntToStr(V);
 end;
-
-{ Steam answers over HTTPS and this library has no TLS of its own, so the question goes
-  through curl, the way ZitroStats sends its mail. Windows 10 and every current Linux have it. }

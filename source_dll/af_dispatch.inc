@@ -36,7 +36,6 @@ begin
     if Settings.CmdVisits > 0 then L.Add(Own + 'uniquevisits [range]');
     if Settings.CmdVisits > 0 then L.Add(Own + 'locations [range]');
     if Settings.CmdStopSteam > 0 then L.Add(Own + 'steam');
-    { 2.3.0 }
     if Settings.CmdVisits > 0 then L.Add(Own + 'af_days [7d|30d]');
     if Settings.CmdStatus > 0 then L.Add(Own + 'af_balance');
     { the places come from the geo lookups, as for the admins below }
@@ -44,7 +43,6 @@ begin
     if L.Count = 0 then L.Add('(nothing - the admin turned the ! commands off)');
     SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_MAIN);
 
-    { the pages used to be listed here with ! and again below with / }
     if Settings.CmdVisitStats > 0 then L.Add(Own + 'visitstats [range]');
     if Settings.CmdVisitsOf > 1 then L.Add(Own + 'visitsof c* [range]');
     if Settings.CmdVisits > 1 then L.Add(Own + 'lastvisits [range]');
@@ -99,7 +97,7 @@ begin
       L.Add('/checkp k* p*');
       L.Add('/checkd k* v*');
       L.Add('/listprofiles [sort] [asc|desc]');
-      { /online and /showid take nothing: the sort and the id they offered did nothing }
+      { /online and /showid take nothing }
       L.Add('/online');
       L.Add('/showid');
       L.Add('/steam [p]');
@@ -152,6 +150,7 @@ begin
       L.Add('/storage preview visits');
       { the copy for a website belongs to Engine = mirror, as in /storage }
       if Settings.MysqlEngine = ENGINE_MIRROR then L.Add('/storage mirror');
+      L.Add('/af_forget a* [code]');
       SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_DATA);
     end;
 
@@ -181,7 +180,7 @@ begin
     Say(Slot, CLR_DATA, 'sort = ' + SORT_WORDS + ' (turned round: id-, count+, time+, latest+, first-)');
     if IsAdmin or (Settings.CmdProfiles > 1) then
       Say(Slot, CLR_DATA, 'listprofiles sort = ' + LIST_SORT_WORDS + ' (desc if alone)');
-    { byname was offered here, and nothing lists the visits by name }
+    { no byname: nothing lists the visits by name }
     if IsAdmin or (Settings.CmdVisits > 0) then
       Say(Slot, CLR_DATA, 'visits also take masked (VPN or hosting only), clean (without), bycountry, byip, sort:<what>');
     if IsAdmin then
@@ -209,8 +208,8 @@ begin
     Say(Slot, CLR_WARN, 'The Steam part is off: no SteamApiKey in settings.ini.');
     Exit;
   end;
-  { a worker waits for the lock: giving up after 20 ms answered nothing at all while a full
-    write held it }
+  { a worker waits for the lock: giving up after a moment would answer nothing at all while a full
+    write holds it }
   LockProfiles;
   try
     if (Idx < 0) or (Idx >= ProfileCount) then
@@ -265,7 +264,7 @@ begin
         SecondsText(Int64(Age) * 86400) + ' ago)')
   else
     Say(Slot, CLR_MAIN, Pad('Created', 9, 0) + ': unknown');
-  { AF-22: "none" only when Steam said so in its last answer about them }
+  { "none" only when Steam said so in its last answer about them }
   if Unsure and (Vac = 0) and (GameB = 0) and (Comm = 0) and (Trade = 0) then
     Say(Slot, CLR_WARN, Pad('Bans', 9, 0) + ': not known yet; asked again at the next join or ' + PrefixFor(Slot) +
         'steam, an hour from now at the earliest')
@@ -305,8 +304,8 @@ begin
     ForeignLinks(Idx, FOREIGN_TIES, ForeignRows, ForeignWhy);
   Links := TStringList.Create;
   try
-    { on a worker: it waits for the lock, where giving up answered nothing at all, or half a
-      table, while a full write held it }
+    { on a worker: it waits for the lock, where giving up would answer nothing at all, or half a
+      table, while a full write holds it }
     LockProfiles;
     try
       CollectLinks(Idx, Links);
@@ -327,7 +326,7 @@ begin
     end;
     SayHeader(Slot, 'Account #' + IntToStr(Idx) + ' is tied to ' + IntToStr(Links.Count) +
         ' other(s)');
-    { "computer+steam+address" is 22 letters: the old 16 cut it to "computer+steam+a" }
+    { "computer+steam+address" is 22 letters }
     Say(Slot, CLR_MAIN, Pad('Account', 7, 1) + ' | ' + Pad('Name', NW, 0) + ' | ' +
         Pad('Score', 8, 1) + ' | ' + Pad('What they share', 22, 0) + ' | Admin said');
     for i := 0 to Links.Count - 1 do
@@ -412,7 +411,7 @@ end;
   LOCATE_NAME = the players whose name holds Who, LOCATE_ALL = everybody. An admin sees the
   address and everything known about the place; a player sees the country, the city and the
   provider, and their own address only. }
-procedure ViewLocate(Slot: Integer; const Who: string; Mode: Integer; IsAdmin: Boolean);
+procedure ViewLocate(Slot: Integer; const Who: string; Mode: Integer);
 var
   i, n, Acc, NW, AW: Integer;
   Low: string;
@@ -481,7 +480,7 @@ const
   { the width of the labels of /storage }
   STORAGE_LABEL = 10;
 
-{ 2.2.0, Engine = mysql: the website and the limits in effect (af_web.inc) }
+{ Engine = mysql: the website and the limits in effect (af_web.inc) }
 procedure SayWebState(Slot: Integer);
 var
   L: TStringList;
@@ -508,7 +507,8 @@ begin
   finally L.Free; end;
 end;
 
-{ ---------------- 2.3.0: one command explained, the own days and time, the limits, the ties of a pair ---------------- }
+{ ---------------- one command explained, the own days and time, the limits, the ties of a pair
+  ---------------- }
 
 { One command explained (COMMAND_HELP), as far as the one who asks may use it: a player whose reach is "self" gets no
   names and no forms, and a command of the admins or out of the reach is not told. }
@@ -557,9 +557,9 @@ begin
       P + C + 'i <ranking place>');
 end;
 
-{ (CMD-AF-01) on how many days of the last 7 (30) the player began a visit, by the visits kept; no dates and no names. The
-  history may miss days when the account keeps as many visits as it may and its oldest is inside the period, or when the
-  visits are kept fewer days than the period }
+{ on how many days of the last 7 (30) the player began a visit, by the visits kept; no dates and no
+  names. The history may miss days when the account keeps as many visits as it may and its oldest is
+  inside the period, or when the visits are kept fewer days than the period }
 procedure ViewAfDays(Slot: Integer; const Params: string);
 var
   Idx, Days, k, j, n, Kept, KeepDays: Integer;
@@ -615,7 +615,7 @@ begin
   Say(Slot, CLR_MAIN, Line);
 end;
 
-{ (CMD-AF-02) the own time recorded: playing and spectating, of the two together; no Steam, address or number }
+{ the own time recorded: playing and spectating, of the two together; no Steam, address or number }
 procedure ViewAfBalance(Slot: Integer);
 var
   Idx: Integer;
@@ -660,8 +660,8 @@ begin
   Result := First <= Last;
 end;
 
-{ (CMD-AF-07) what the visits of the last 7 (30) days miss: no country (empty or ??) and no server mark; the two may
-  overlap. Sums only }
+{ what the visits of the last 7 (30) days miss: no country (empty or ??) and no server mark; the two
+  may overlap. Sums only }
 procedure ViewVisitCoverage(Slot: Integer; const Params: string);
 var
   i, k, Days, Total, NoCountry, NoServer, Next, First, Last: Integer;
@@ -712,8 +712,8 @@ begin
   if V <= 0 then Result := 'no limit' else Result := IntToStr(V);
 end;
 
-{ (CMD-AF-08) every limit of keeping: the value of this server and the one in effect (with one database for all, the most
-  any of them keeps), and whether the cutting works; no hosts, paths or players }
+{ every limit of keeping: the value of this server and the one in effect (with one database for all,
+  the most any of them keeps), and whether the cutting works; no hosts, paths or players }
 procedure ViewRetention(Slot: Integer);
 var
   k: Integer;
@@ -734,11 +734,11 @@ begin
   end;
   Say(Slot, CLR_DATA, Pad('State', 15, 0) + ': ' + State);
   Say(Slot, CLR_DATA, Pad('Visits/account', 15, 0) + ': ' + IntToStr(VisitLimit) + ' now');
-  if RetentionShared then
+  if SharedEngine then
     Say(Slot, CLR_DATA, 'In effect = the most any server of the database keeps.');
 end;
 
-{ (CMD-AF-09) what the limits of the visits in effect would take now, counted on the starts only: first the age
+{ what the limits of the visits in effect would take now, counted on the starts only: first the age
   (VisitKeepDays), then the count left (VisitKeepCount); nothing is changed. Sums only }
 procedure ViewVisitPreview(Slot: Integer);
 var
@@ -787,8 +787,9 @@ begin
     Say(Slot, CLR_WARN, 'The cutting waits now (' + CMD_PREFIX + 'storage retention): it takes this once it works.');
 end;
 
-{ (CMD-AF-10) why two accounts of this server look tied: the points of each signal and of the names, the thresholds of a
-  report and the verdict of an admin; only for a pair the list of the links of this server has. A hint, no decision }
+{ why two accounts of this server look tied: the points of each signal and of the names, the
+  thresholds of a report and the verdict of an admin; only for a pair the list of the links of this
+  server has. A hint, no decision }
 procedure ViewPair(Slot: Integer; const Params: string);
 var
   W: TStringList;
@@ -865,9 +866,9 @@ begin
     [Settings.MultiReportScore, Settings.MultiMinSignals, R1]));
 end;
 
-{ (CMD-AF-12) how old the Steam data of the accounts with a Steam account is, by the rule of asking again (SteamRefreshDays,
-  sooner while the bans are unsure): fresh, to be asked again at the next join, kept for another Steam account than the one
-  used now, missing. Sums only }
+{ how old the Steam data of the accounts with a Steam account is, by the rule of asking again
+  (SteamRefreshDays, sooner while the bans are unsure): fresh, to be asked again at the next join,
+  kept for another Steam account than the one used now, missing. Sums only }
 procedure ViewSteamFreshness(Slot: Integer);
 var
   i, Kept, Fresh, Stale, Other, Missing, Next, First, Last: Integer;
@@ -955,14 +956,13 @@ begin
     end
     else
     begin
-      { a restore is also refused while a full write runs: the name alone was not the answer }
+      { a restore is refused while a full write runs as well, not only for its name }
       Say(Slot, CLR_ERROR, 'That copy could not be put in place now: either the name is wrong (' +
           CMD_PREFIX + 'storage backups lists them)');
       Say(Slot, CLR_ERROR, 'or a full write is running - try again in a moment.');
     end;
     Exit;
   end;
-  { 2.3.0 (CMD-AF-08, CMD-AF-09) }
   if What = 'retention' then
   begin
     ViewRetention(Slot);

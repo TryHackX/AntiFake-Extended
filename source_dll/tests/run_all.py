@@ -1,8 +1,8 @@
 """Builds the library and runs every test of AntiFake with one command.
 
     python source_dll/tests/run_all.py                      everything that needs no database
-    python source_dll/tests/run_all.py --mariadb DIR        also afmysql, afshared and afweb, on a throwaway MariaDB
-                                                            (DIR = the folder of mariadbd)
+    python source_dll/tests/run_all.py --mariadb DIR        also aflinks, afmysql, afshared and afweb, on a throwaway
+                                                            MariaDB (DIR = the folder of mariadbd)
     python source_dll/tests/run_all.py --only lint,core     only the tests whose name holds one of these words
 
 A test ends as ok, FAILED or skipped with the reason; the exit code is 1 when one failed. Everything is built and run in a
@@ -13,6 +13,7 @@ database files the tests start from are made up by mkdb; no file of a real serve
 Needed: Python 3.9 or newer and Free Pascal 3.2.2 for 32-bit programs (--fpc)."""
 import argparse
 import filecmp
+import json
 import os
 import shutil
 import socket
@@ -28,8 +29,8 @@ WINDOWS = os.name == 'nt'
 EXE = '.exe' if WINDOWS else ''
 LIBRARY = 'antifake_dll.dll' if WINDOWS else 'antifake_dll.so'
 PASSWORD = 'aftest'
-TESTS = ('afcore', 'afexamples', 'affixture', 'aflint', 'aftest', 'afconv', 'afstress', 'afmysql', 'afshared', 'afweb')
-SQL = ('afmysql', 'afshared', 'afweb')
+TESTS = ('afcore', 'afexamples', 'affixture', 'aflint', 'aftest', 'afconv', 'afstress', 'aflinks', 'afmysql', 'afshared', 'afweb')
+SQL = ('aflinks', 'afmysql', 'afshared', 'afweb')
 WINDOWS_ONLY = ('aftest',)
 
 
@@ -193,6 +194,7 @@ def main():
             old = [folder / ('old-' + LIBRARY)] if args.old else []
             arguments = {'afcore': [library, source] + old, 'afexamples': [library, tree / 'Example-configs'],
                          'affixture': [folder / 'fixtures'], 'aftest': [library, start], 'afconv': [library, start],
+                         'aflinks': [library] + database + ['links.json'],
                          'afmysql': [library, start] + database, 'afshared': [library, start] + database,
                          'afweb': [library] + database + [build / 'afforget' / ('afforget' + EXE)] + old}.get(name, [library])
             begun = time.monotonic()
@@ -200,10 +202,17 @@ def main():
             note = ''
             if name == 'affixture' and code == 0:
                 fixtures = source / 'tests' / 'fixtures'
-                there, here = ({p.name for p in f.iterdir()} for f in (fixtures, folder / 'fixtures'))
+                there, here = ({p.name for p in f.iterdir()} - {'links.json'} for f in (fixtures, folder / 'fixtures'))
                 differ = sorted((there ^ here) | {n for n in there & here if not filecmp.cmp(fixtures / n, folder / 'fixtures' / n, False)})
                 if differ:
                     code, note = 1, 'other files than in tests/fixtures: %s' % ' '.join(differ[:6])
+            if name == 'aflinks' and code == 0:
+                # the dates in the file are those of the run: only what the library says is compared
+                there, here = (json.loads(p.read_text(encoding='utf-8'))['export']
+                               for p in (source / 'tests' / 'fixtures' / 'links.json', folder / 'links.json'))
+                differ = [str(n) for n in range(max(len(there), len(here))) if there[n:n + 1] != here[n:n + 1]]
+                if differ:
+                    code, note = 1, 'other links than in tests/fixtures/links.json: accounts #%s' % ' #'.join(differ[:12])
             return name, code, note, time.monotonic() - begun
 
         ready = []

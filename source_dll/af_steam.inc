@@ -12,9 +12,9 @@ const
     Steam answers about it: one that never gets an answer would hold up all the others. }
   STEAM_MAX_RETURNS = 3;
   STEAM_MAX_WAITING = 500;
-  { AF-22: a bit of TSteamInfo.Filler - Steam answered who the account is, but not (yet) what it
-    was banned for: the bans shown are older or none known, and they are asked again at the next
-    join or /steam once STEAM_BANS_RETRY days have passed, not only after SteamRefreshDays }
+  { a bit of TSteamInfo.Filler - Steam answered who the account is, but not (yet) what it was banned
+    for: the bans shown are older or none known, and they are asked again at the next join or /steam
+    once STEAM_BANS_RETRY days have passed, not only after SteamRefreshDays }
   STEAM_BANS_UNSURE = 1;
   STEAM_BANS_RETRY = 1 / 24;
 
@@ -39,9 +39,11 @@ begin
       if not (Key[i] in ['0'..'9', 'A'..'Z', 'a'..'z']) then Exit(False);
 end;
 
-{ Asks curl for Url. Answer is what came back, Code the HTTP status (0 when there was none).
-  The address goes to curl on its input, not on its command line: every user of the machine
-  can read the command line of a process, and this address carries the API key. }
+{ Steam answers over HTTPS and this library has no TLS of its own, so the question goes through
+  curl, the way ZitroStats sends its mail. Windows 10 and every current Linux have it. Asks curl for
+  Url. Answer is what came back, Code the HTTP status (0 when there was none). The address goes to
+  curl on its input, not on its command line: every user of the machine can read the command line of
+  a process, and this address carries the API key. }
 function RunCurl(const Url: string; var Answer: string; var Code: Integer; var Problem: string): Boolean;
 var
   Proc: TProcess;
@@ -95,9 +97,9 @@ begin
       Proc.Input.Write(Config[1], Length(Config));
       Proc.CloseInput;
       Waited := 0;
-      { the end of the server does not wait for Steam: Cleanup gives the threads in the
-        background only so long, and a thread still in here after that kept the library from
-        being unloaded safely }
+      { the end of the server does not wait for Steam: Cleanup gives the threads in the background
+        only so long, and a thread still in here after that keeps the library from being unloaded
+        safely }
       while Proc.Running and (Waited < Settings.CurlTimeoutSeconds * 1000 + 2000) and
             not ShuttingDown do
       begin
@@ -186,8 +188,8 @@ begin
   finally LeaveCriticalSection(SteamCS); end;
 end;
 
-{ Steam will not take this key, or it is no key at all: the console hears it once, and nothing
-  more is asked with it. A wrong key used to be tried again with every batch, for good. }
+{ Steam will not take this key, or it is no key at all: the console hears it once, and nothing more
+  is asked with it. }
 procedure SteamRefuse(const Key, Why: string);
 var
   First: Boolean;
@@ -390,7 +392,7 @@ begin
           JData.Free;
         end;
       end;
-      { AF-22: the first answer alone does not clear the error of the batch }
+      { the first answer alone does not clear the error of the batch }
       if not BansOk then
         SetSteamError('Steam did not answer what the accounts were banned for; asked again at the next join or ' +
           '/steam, an hour from now at the earliest', False);
@@ -406,48 +408,6 @@ begin
       if Usable then SteamGotAnswer(FIds)
       else if not Refused then SteamNoAnswer(FIds);
     finally LeaveCriticalSection(SteamCS); end;
-  end;
-end;
-
-{ everything in one profile as bytes: the record, the four lists, the visits and Steam }
-function PackProfile(Index: Integer): AnsiString;
-var
-  Buf: TMemoryStream;
-  n, k: Integer;
-
-  procedure PutList(const Arr: TBinaryOtherDataArray);
-  var
-    q: Integer;
-  begin
-    q := Length(Arr);
-    Buf.Write(q, SizeOf(q));
-    for q := 0 to Length(Arr) - 1 do Buf.Write(Arr[q], SizeOf(TBinaryOtherData));
-  end;
-
-begin
-  Result := '';
-  if (Index < 0) or (Index >= ProfileCount) then Exit;
-  Buf := TMemoryStream.Create;
-  try
-    n := Index;
-    Buf.Write(n, SizeOf(n));
-    Profiles[Index].Profile.OtherNamesCount := Length(Profiles[Index].OtherNames);
-    Profiles[Index].Profile.OtherSteamsCount := Length(Profiles[Index].OtherSteams);
-    Profiles[Index].Profile.OtherHWIDsCount := Length(Profiles[Index].OtherHWIDs);
-    Profiles[Index].Profile.OtherIPsCount := Length(Profiles[Index].OtherIPs);
-    Buf.Write(Profiles[Index].Profile, SizeOf(TBinaryProfile));
-    PutList(Profiles[Index].OtherNames);
-    PutList(Profiles[Index].OtherSteams);
-    PutList(Profiles[Index].OtherHWIDs);
-    PutList(Profiles[Index].OtherIPs);
-    n := Length(Profiles[Index].Visits);
-    Buf.Write(n, SizeOf(n));
-    for k := 0 to n - 1 do Buf.Write(Profiles[Index].Visits[k], SizeOf(TVisitEntry));
-    Buf.Write(Profiles[Index].Steam, SizeOf(TSteamInfo));
-    SetLength(Result, Buf.Size);
-    if Buf.Size > 0 then Move(Buf.Memory^, Result[1], Buf.Size);
-  finally
-    Buf.Free;
   end;
 end;
 
@@ -490,8 +450,8 @@ begin
   if not TakeList(P.OtherHWIDs) then Exit;
   if not TakeList(P.OtherIPs) then Exit;
   if not Take(n, SizeOf(n)) then Exit;
-  { more visits than an account keeps (written with VisitKeepCount = 0 by 2.0) are read, and
-    the newest are kept: refusing the record lost every record after it in the journal }
+  { more visits than an account keeps (written with VisitKeepCount = 0 by 2.0) are read, and the
+    newest are kept: refusing the record would lose every record after it in the journal }
   if (n < 0) or (n > MAX_VISITS_READ) or
      (Int64(n) * SizeOf(TVisitEntry) > Int64(Length(Data)) - Pos + 1) then Exit;
   SetLength(P.Visits, n);
@@ -504,60 +464,27 @@ begin
   Result := True;
 end;
 
-procedure SetProfileName(var P: TProfileData; const Value: string);
-var
-  Len: Integer;
-begin
-  FillChar(P.Profile.ActiveName, SizeOf(P.Profile.ActiveName), 0);
-  Len := Length(Value);
-  if Len >= SizeOf(P.Profile.ActiveName) then Len := SizeOf(P.Profile.ActiveName) - 1;
-  if Len > 0 then Move(Value[1], P.Profile.ActiveName, Len);
-  P.Profile.ActiveNameLen := Len;
-end;
-
-procedure SetProfileSteam(var P: TProfileData; const Value: string);
-var
-  Len: Integer;
-begin
-  FillChar(P.Profile.ActiveSteam, SizeOf(P.Profile.ActiveSteam), 0);
-  Len := Length(Value);
-  if Len >= SizeOf(P.Profile.ActiveSteam) then Len := SizeOf(P.Profile.ActiveSteam) - 1;
-  if Len > 0 then Move(Value[1], P.Profile.ActiveSteam, Len);
-  P.Profile.ActiveSteamLen := Len;
-end;
-
 { one entry of a profile, as the database gives it back }
 procedure AddOtherFromDb(var P: TProfileData; Kind: Integer; const Value: string;
   Logins, TimePlayed, TimeSpec: Int64; First, Last: Double; Current, Active: Integer);
 var
-  Arr: TBinaryOtherDataArray;
+  List: POtherList;
   n: Integer;
 begin
-  if Value = '' then Exit;
-  case Kind of
-    KIND_NAME: Arr := P.OtherNames;
-    KIND_STEAM: Arr := P.OtherSteams;
-    KIND_HWID: Arr := P.OtherHWIDs;
-    KIND_IP: Arr := P.OtherIPs;
-  else Exit;
-  end;
-  n := Length(Arr);
-  SetLength(Arr, n + 1);
-  FillChar(Arr[n], SizeOf(TBinaryOtherData), 0);
-  SetOtherDataString(Arr[n], Value);
-  Arr[n].LoginCount := Logins;
-  Arr[n].TimePlayed := TimePlayed;
-  Arr[n].TimeOnSpectator := TimeSpec;
-  Arr[n].FirstUsedDate := First;
-  Arr[n].LastUsedDate := Last;
-  Arr[n].LastUsed := Current;
-  Arr[n].IsActive := Active;
-  case Kind of
-    KIND_NAME: begin P.OtherNames := Arr; P.Profile.OtherNamesCount := n + 1; end;
-    KIND_STEAM: begin P.OtherSteams := Arr; P.Profile.OtherSteamsCount := n + 1; end;
-    KIND_HWID: begin P.OtherHWIDs := Arr; P.Profile.OtherHWIDsCount := n + 1; end;
-    KIND_IP: begin P.OtherIPs := Arr; P.Profile.OtherIPsCount := n + 1; end;
-  end;
+  List := OtherListOf(P, Kind);
+  if (Value = '') or (List = nil) then Exit;
+  n := Length(List^);
+  SetLength(List^, n + 1);
+  FillChar(List^[n], SizeOf(TBinaryOtherData), 0);
+  SetOtherDataString(List^[n], Value);
+  List^[n].LoginCount := Logins;
+  List^[n].TimePlayed := TimePlayed;
+  List^[n].TimeOnSpectator := TimeSpec;
+  List^[n].FirstUsedDate := First;
+  List^[n].LastUsedDate := Last;
+  List^[n].LastUsed := Current;
+  List^[n].IsActive := Active;
+  CountOthers(P, P.Profile);
 end;
 
 { one visit, as the database gives it back }
@@ -634,9 +561,8 @@ begin
     Result := True;
     Exit;
   end;
-  { nothing was said about the pair here: taking it back is done already ("could not be written
-    down" was the answer), and with Engine = mysql it goes out all the same, for a decision this
-    server has not received yet }
+  { nothing was said about the pair here: taking it back is done already, and with Engine = mysql it
+    goes out all the same, for a decision this server has not received yet }
   if Verdict = VERDICT_NONE then
   begin
     SharedNoteVerdict(Lo, Hi, VERDICT_NONE, At, By);
@@ -719,10 +645,6 @@ begin
   else Result := 1;
 end;
 
-{ "3|17:3:80:2:0:Kowal|22:2:25:1:2:Rambo" - the account is tied to three others; of the first
-  ones written out, #17 shares a computer and an address, scores 80 on two signals and nobody
-  has judged the pair yet, and #22 shares an address, scores 25 on one signal and an admin
-  marked it as one family. Empty when the account plays alone, which is the usual answer. }
 { a text a player chose (a nick, a Steam name) as one field of a line split at Seps: each of
   them becomes '/', so the fields after it stay where they are }
 function FieldText(const S, Seps: string): string;
@@ -734,8 +656,13 @@ begin
     if Pos(Result[i], Seps) > 0 then Result[i] := '/';
 end;
 
-{ Get_Multi_Links and Get_Steam_Info are not used by the script any more (the views draw from
-  the profiles themselves); they are kept for the test programs and for tools. }
+{ Get_Multi_Links and Get_Steam_Info are not used by the script (the views draw from the profiles
+  themselves); they are kept for the test programs.
+
+  "3|17:3:80:2:0:Kowal|22:2:25:1:2:Rambo" - the account is tied to three others; of the first
+  ones written out, #17 shares a computer and an address, scores 80 on two signals and nobody
+  has judged the pair yet, and #22 shares an address, scores 25 on one signal and an admin
+  marked it as one family. Empty when the account plays alone, which is the usual answer. }
 function Get_Multi_Links(ProfileIdx, MaxNames: Integer): PChar; cdecl;
 var
   Links: TStringList;

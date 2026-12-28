@@ -1,9 +1,9 @@
 { ---------------------------------------------------------------------------------------
   AntiFake Extended - the letters and the line buffer every view is built from.
 
-  The script used to build the tables itself. ScriptCore is an interpreter and every line
-  of it runs on the game thread, so the same work here is many times cheaper, and the
-  script is left with what only it can do: read the players and print the lines.
+  The tables are built here and not in the script: ScriptCore is an interpreter and every line of it
+  runs on the game thread, so the same work is many times cheaper here, and the script is left with
+  what only it can do: read the players and print the lines.
   --------------------------------------------------------------------------------------- }
 
 const
@@ -57,7 +57,6 @@ var
   OnlineProfile: array[0..MAX_SLOTS] of Integer;
   OnlineName: array[0..MAX_SLOTS] of string;
   OnlineIP: array[0..MAX_SLOTS] of string;
-  OnlineHwid: array[0..MAX_SLOTS] of string;
   OnlineHere: array[0..MAX_SLOTS] of Boolean;
   { the game thread writes the lists above at every join and leave while the workers draw from
     them: everything is copied under this lock (OnlineRow) }
@@ -69,7 +68,7 @@ type
   TOnlineRow = record
     Here: Boolean;
     Profile: Integer;
-    Name, IP, Hwid: string;
+    Name, IP: string;
   end;
 
 { who plays on a slot, as one copy taken under the lock }
@@ -79,7 +78,6 @@ begin
   Result.Profile := -1;
   Result.Name := '';
   Result.IP := '';
-  Result.Hwid := '';
   if (Slot < 0) or (Slot > MAX_SLOTS) then Exit;
   EnterCriticalSection(OnlineCS);
   try
@@ -87,7 +85,6 @@ begin
     Result.Profile := OnlineProfile[Slot];
     Result.Name := OnlineName[Slot];
     Result.IP := OnlineIP[Slot];
-    Result.Hwid := OnlineHwid[Slot];
   finally LeaveCriticalSection(OnlineCS); end;
 end;
 
@@ -197,8 +194,6 @@ begin
   else Result := IntToStr(Sec) + 's';
 end;
 
-{ A date read from a damaged file can be any number, and one past the year 9999 made
-  FormatDateTime raise: the whole table that showed it was lost. It is shown as '?'. }
 { a counter as ZitroStats shows its own: in full below 10 000, then 12.3k and 1.2M }
 function CountText(N: Int64): string;
 begin
@@ -207,6 +202,8 @@ begin
   else Result := FormatFloat('0.0', N / 1000000.0) + 'M';
 end;
 
+{ A date read from a damaged file can be any number, and FormatDateTime raises for one past the
+  year 9999, which would lose the whole table: it is shown as '?'. }
 function DateText(DT: Double): string;
 begin
   if IsNan(DT) or (DT < 1) then Result := 'never'
@@ -350,7 +347,7 @@ begin
     end
     else if Length(TrimRight(Text)) > VIEW_WIDTH then
       { a place, a provider or a host name has no length of its own: the last column of a table
-        ran past the width of the view with a long one; it is cut and shows that it was }
+        would run past the width of the view with a long one, so it is cut and shows that it was }
       Outp[Slot].Lines.AddObject(Copy(Text, 1, VIEW_WIDTH - 2) + '..', TObject(PtrInt(Color)))
     else
       Outp[Slot].Lines.AddObject(TrimRight(Text), TObject(PtrInt(Color)));

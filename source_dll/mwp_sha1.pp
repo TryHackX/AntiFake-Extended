@@ -13,15 +13,11 @@
 
  **********************************************************************}
 
-// Normally, if an optimized version is available for OS/CPU, that will be used
-// Define to use existing unoptimized implementation
-{ the assembler implementation does not work on darwin }
-{$ifdef darwin}
-{$DEFINE SHA1PASCAL}
-{$endif darwin}
+{ A copy of FPC's sha1 unit under its own name, cut down to what mysqlwire needs (SHA-1 of the
+  mysql_native_password exchange): only the Pascal transform, which builds alike into the Windows DLL
+  and the position-independent Linux .so (the i386 assembler version of the package does not). }
 
 unit mwp_sha1;
-{$define SHA1PASCAL}
 {$mode objfpc}{$h+}
 
 interface
@@ -44,15 +40,8 @@ procedure SHA1Final(var ctx: TSHA1Context; out Digest: TSHA1Digest);
 { auxiliary }
 function SHA1String(const S: String): TSHA1Digest;
 function SHA1Buffer(const Buf; BufLen: PtrUInt): TSHA1Digest;
-function SHA1File(const Filename: String; const Bufsize: PtrUInt = 1024): TSHA1Digest;
-
-{ helpers }
-function SHA1Print(const Digest: TSHA1Digest): String;
-function SHA1Match(const Digest1, Digest2: TSHA1Digest): Boolean;
 
 implementation
-
-uses sysutils,sysconst;
 
 // inverts the bytes of (Count div 4) cardinals from source to target.
 procedure Invert(Source, Dest: Pointer; Count: PtrUInt);
@@ -87,12 +76,6 @@ const
   K60 = $8F1BBCDC;
   K80 = $CA62C1D6;
 
-{$IF (NOT(DEFINED(SHA1PASCAL))) and (DEFINED(CPU386)) }
-// Use assembler version if we have a suitable CPU as well
-// Define SHA1PASCAL to force use of original reference code
-{$i sha1i386.inc}
-{$ELSE}
-// Use original version if asked for, or when we have no optimized assembler version
 procedure SHA1Transform(var ctx: TSHA1Context; Buf: Pointer);
 var
   A, B, C, D, E, T: Cardinal;
@@ -160,7 +143,6 @@ begin
 {$pop}
   Inc(ctx.Length,64);
 end;
-{$ENDIF}
 
 procedure SHA1Update(var ctx: TSHA1Context; const Buf; BufLen: PtrUInt);
 var
@@ -260,74 +242,4 @@ begin
   SHA1Final(Context, Result);
 end;
 
-procedure RaiseFileNotFoundException(const fn : String);
-begin
-  raise EFileNotFoundException.Create(SFileNotFound);
-end;
-
-function SHA1File(const Filename: String; const Bufsize: PtrUInt): TSHA1Digest;
-var
-  F: File;
-  Buf: Pchar;
-  Context: TSHA1Context;
-  Count: Cardinal;
-  ofm: Longint;
-begin
-  SHA1Init(Context);
-
-  Assign(F, Filename);
-  {$push}{$i-}
-  ofm := FileMode;
-  FileMode := 0;
-  Reset(F, 1);
-  {$pop}
-
-  if IOResult = 0 then
-  begin
-    GetMem(Buf, BufSize);
-    repeat
-      BlockRead(F, Buf^, Bufsize, Count);
-      if Count > 0 then
-        SHA1Update(Context, Buf^, Count);
-    until Count < BufSize;
-    FreeMem(Buf, BufSize);
-    Close(F);
-  end
-  else
-    RaiseFileNotFoundException(FileName);
-
-  SHA1Final(Context, Result);
-  FileMode := ofm;
-end;
-
-const
-  HexTbl: array[0..15] of char='0123456789abcdef';     // lowercase
-
-function SHA1Print(const Digest: TSHA1Digest): String;
-var
-  I: Integer;
-  P: PChar;
-begin
-  SetLength(Result, 40);
-  P := Pointer(Result);
-  for I := 0 to 19 do
-  begin
-    P[0] := HexTbl[(Digest[i] shr 4) and 15];
-    P[1] := HexTbl[Digest[i] and 15];
-    Inc(P,2);
-  end;
-end;
-
-function SHA1Match(const Digest1, Digest2: TSHA1Digest): Boolean;
-var
-  A: array[0..4] of Cardinal absolute Digest1;
-  B: array[0..4] of Cardinal absolute Digest2;
-begin
-{$push}
-{$B+}
-  Result := (A[0] = B[0]) and (A[1] = B[1]) and (A[2] = B[2]) and (A[3] = B[3]) and (A[4] = B[4]);
-{$pop}
-end;
-
 end.
-k

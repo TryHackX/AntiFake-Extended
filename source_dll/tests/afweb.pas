@@ -1,7 +1,6 @@
 program afweb;
 
-{ AntiFake 2.2.0 and a website beside the shared database, end to end, against a real database
-  server (TEST-02, TEST-16 and TEST-18 of the plan):
+{ AntiFake and a website beside the shared database, end to end, against a real database server:
     afweb <antifake library> <host> <port> <db> <user> <password> <afforget program> [<library of 2.1.1>]
   The library is loaded twice (the second time from a copy under another name): servers 11 and
   12 in one process with nothing shared but the database; the library of 2.1.1, when given, is
@@ -38,7 +37,7 @@ program afweb;
      server; an account named DEMO from a real address, one with time played, one with a decision
      and one with the Steam id of another account stay; a new account the script takes back is
      the empty account in the database too.
-  E. Places (AF-08): one nobody looked up for GeoKeepDays leaves af_db_geo after the cleanup;
+  E. Places: one nobody looked up for GeoKeepDays leaves af_db_geo after the cleanup;
      one another server looked up since stays there (this server forgets only its own copy);
      a recent one stays everywhere.
   Works in server ids 11, 12 and 13 and drops its tables at the end: give it a database of its own.
@@ -161,9 +160,13 @@ begin
 end;
 
 function Sha1Hex(const S: AnsiString): string;
+var
+  D: TSHA1Digest;
+  i: LongInt;
 begin
-  if S = '' then Result := LowerCase(SHA1Print(SHA1String('')))
-  else Result := LowerCase(SHA1Print(SHA1Buffer(S[1], Length(S))));
+  D := SHA1String(S);
+  Result := '';
+  for i := 0 to High(D) do Result := Result + LowerCase(IntToHex(D[i], 2));
 end;
 
 procedure DeleteMatching(const Mask: AnsiString);
@@ -655,7 +658,7 @@ begin
   Check('the tables of a website are made', WaitSql('SELECT COUNT(*) FROM information_schema.tables WHERE ' +
     'table_schema = DATABASE() AND table_name IN (''af_web_servers'', ''af_web_requests'', ''af_web_shared'')', '3', 10));
   Check('the layout of the accounts is in af_db_meta (format 6)', Scalar('SELECT value FROM af_db_meta WHERE name = ''format''') = '6');
-  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.4.0'' ' +
+  Check('server 11 publishes its state', WaitSql('SELECT COUNT(*) FROM af_web_servers WHERE server_id = 11 AND version = ''2.5.0'' ' +
     'AND name = ''afweb server 11'' AND port = 23011 AND data_format = 6 AND codepage = 1250 AND settings IS NOT NULL AND ' +
     'status IS NOT NULL AND started_at IS NOT NULL AND seen_at IS NOT NULL', '1', 15));
   Check('with its limits', Scalar('SELECT retention FROM af_web_servers WHERE server_id = 11') =
@@ -685,7 +688,7 @@ begin
   Check('and its status as JSON', Ok);
   Check('WebState = 0 (server 12): only the limits, no name, no settings, no status', WaitSql('SELECT COUNT(*) FROM ' +
     'af_web_servers WHERE server_id = 12 AND name IS NULL AND port = 0 AND settings IS NULL AND status IS NULL AND ' +
-    'retention LIKE ''AddressDays=180;%'' AND version = ''2.4.0''', '1', 15));
+    'retention LIKE ''AddressDays=180;%'' AND version = ''2.5.0''', '1', 15));
 
   { a change of settings.ini of one server }
   Notices(A);
@@ -711,7 +714,7 @@ begin
     'antifake-settings-*.ini') = 1);
   L := CopiesIn(Dir);
   try
-    { AF220-09: a number of two digits for the copies of one second }
+    { a number of two digits for the copies of one second }
     Check('as antifake-settings-<date>-<time>-01.ini (' + Trim(L.Text) + ')', (L.Count = 1) and IsCopyName(L[0]) and
       (Copy(L[0], 35, 2) = '01'));
     {$IFDEF UNIX}
@@ -720,7 +723,7 @@ begin
     Check('Linux: the copy is for its owner only (' + RightsOf(Dir + L[0]) + ')', (L.Count = 1) and
       (Copy(RightsOf(Dir + L[0]), 1, 4) = '600 '));
     {$ELSE}
-    Note('the rights of settings.ini and of its copies are checked on Linux (TEST-13)');
+    Note('the rights of settings.ini and of its copies are checked on Linux');
     {$ENDIF}
   finally L.Free; end;
   Check('the request tells what changed', Pos('"Visits.LastVisitsRows": {"old": "500", "old_set": false, "new": "600", ' +
@@ -750,9 +753,9 @@ begin
     (Copy(Rights, 1, 4) = '600 ') and (RightsOf(A.Ini) = Rights));
   {$ENDIF}
 
-  { AF220-09: a copy of a second that has one already gets the next number, and the oldest go -
-    by the date, the time and the number, 10 after 09. The 33 copies made here for the seconds
-    around the change have later names than most: the copy of the change stays all the same }
+  { a copy of a second that has one already gets the next number, and the oldest go - by the date,
+    the time and the number, 10 after 09. The 33 copies made here for the seconds around the change
+    have later names than most: the copy of the change stays all the same }
   for k := -2 to 30 do
     WriteBytes(Dir + 'antifake-settings-' + FormatDateTime('yyyymmdd-hhnnss', Now + k / 86400) + '-01.ini', 'taken');
   Id := Request(11, 'settings', 'Visits.VisitCooldownMinutes=4', FileHash(A), 'Admin1');
@@ -781,8 +784,8 @@ begin
   DeleteMatching(Dir + 'antifake-settings-2020*');
   DeleteFile(Dir + 'antifake-settings-0000-mine.ini');
 
-  { AF220-07: a value the file got by hand after the start comes into use with a change from the
-    website - and the log and the admins hear it, like the change itself }
+  { a value the file got by hand after the start comes into use with a change from the website - and
+    the log and the admins hear it, like the change itself }
   WriteBytes(A.Ini, ReadBytes(A.Ini) + '[MultiAccounts]' + LineEnding + 'MultiAccountMinLinks = 3' + LineEnding);
   Check('a value written into settings.ini by hand is not in use before', A.GetInt(PChar('multiaccountminlinks')) = 1);
   Notices(A);
@@ -795,7 +798,7 @@ begin
   Check('and so are the admins told', Pos('VisitCooldownMinutes 6; from the file as well: MultiAccountMinLinks 3',
     Notices(A)) > 0);
 
-  { AF220-06: an answer the database does not take is written again at the next exchange }
+  { an answer the database does not take is written again at the next exchange }
   C.Exec('ALTER TABLE af_web_requests ADD CONSTRAINT afweb_no_answer CHECK (admin <> ''Blocked'' OR result IS NULL ' +
     'OR result = ''running'')');
   Id := Request(11, 'settings', 'Visits.VisitCooldownMinutes=7', FileHash(A), 'Blocked');
@@ -838,8 +841,8 @@ begin
   Id := Request(11, 'settings', 'Visits.LastVisitsRows=800', FileHash(A), 'Admin1', 'created_at=NOW() - INTERVAL 2 HOUR');
   Check('a request older than an hour expires', Answered(Id, 'refused: expired:'));
   Check('and nothing changed', A.GetInt(PChar('lastvisitsrows')) = 600);
-  { AF220-02: one for a server that does not answer (stopped, retired, before 2.2.0, a number
-    nobody has) is expired by the others }
+  { one for a server that does not answer (stopped, retired, before 2.2.0, a number nobody has) is
+    expired by the others }
   Id := Request(50, 'verdict', 'a=1;b=2;verdict=same', '', 'Admin1', 'created_at=NOW() - INTERVAL 2 HOUR');
   Id2 := Request(50, 'verdict', 'a=1;b=2;verdict=same', '', 'Admin1');
   Check('a request for a server not seen for an hour expires after an hour', Answered(Id,
@@ -898,8 +901,8 @@ begin
   Id := Request(11, 'verdict', 'a=1;b=x;verdict=maybe', '', 'Admin2');
   Check('a decision that cannot be read: refused', Answered(Id, 'refused: the request is not "a=<number>;b=<number>'));
 
-  { AF220-06: a decision taken just before the stop is answered by the last exchange of the stop
-    (the next exchange, which answers it otherwise, would come 30 s later) }
+  { a decision taken just before the stop is answered by the last exchange of the stop (the next
+    exchange, which answers it otherwise, would come 30 s later) }
   SetSync(A, '1', '30');
   Id := Request(11, 'verdict', Format('a=%d;b=%d;verdict=family', [Ga, Gb]), '', 'Admin2');
   Ok := WaitSql('SELECT CONCAT(taken_by, result) FROM af_web_requests WHERE id = ' + IntToStr(Id), '11running', 45);
@@ -995,7 +998,7 @@ begin
   Check('and on server 12', (Ib >= 0) and WaitVisits(B, Ib, 50));
 
   { a shorter limit while the other server is off - off for 10 minutes, as far as the database can
-    tell: a server that stopped is not taken for one that went back to an older version (AF220-03) }
+    tell: a server that stopped is not taken for one that went back to an older version }
   Close(B);
   Sleep(3000);
   C.Exec('UPDATE af_web_servers SET seen_at = NOW() - INTERVAL 10 MINUTE WHERE server_id = 12');
@@ -1061,8 +1064,8 @@ begin
   C.Exec('UPDATE af_db_profiles SET updated_by = 0 WHERE updated_by = 12');
   Id := Request(11, 'retire', 'server=12', '', 'Admin3');
   Check('server 12, stopped for long, is retired', Answered(Id, 'done: server 12 is retired'));
-  { AF220-04: the row is locked while it starts - the start waits AFW_LOCK_WAIT for it, not 600 s,
-    and the next exchanges try again until it works }
+  { the row is locked while it starts - the start waits AFW_LOCK_WAIT for it, not 600 s, and the
+    next exchanges try again until it works }
   C.Exec('START TRANSACTION');
   C.Exec('SELECT value INTO @r12 FROM af_db_meta WHERE name = ''retired_12'' FOR UPDATE');
   T := GetTickCount64;
@@ -1106,7 +1109,7 @@ begin
     Note('no library of 2.1.1 given: the mixed period is left out');
     Exit;
   end;
-  { AF220-03: server 13 ran 2.2.0 until 20 minutes ago and went back to 2.1.1 - its row stays }
+  { server 13 ran 2.2.0 until 20 minutes ago and went back to 2.1.1 - its row stays }
   C.Exec('INSERT INTO af_web_servers (server_id, version, retention, started_at, seen_at) VALUES (13, ''2.2.0'', ' +
     MyStr(Scalar('SELECT retention FROM af_web_servers WHERE server_id = 11')) + ', NOW() - INTERVAL 1 DAY, ' +
     'NOW() - INTERVAL 20 MINUTE)');
@@ -1159,8 +1162,9 @@ end;
 procedure PartC;
 var
   Out1: string;
-  Code, Ia, Ja, Ka, G1, G2, G3, Seq0, Next0, Ib, Jb, Kb, Fresh: LongInt;
+  Code, Ia, Ja, Ka, G1, G2, G3, G4, Seq0, Next0, Ib, Jb, Kb, Fresh: LongInt;
   Row1: string;
+  Lines: TStringList;
 begin
   WriteLn('--- C. forgetting an account');
   Ia := A.Login(PChar('ForgetMe'), PChar('S6660001'), PChar('HWFORGET1'), PChar('10.66.0.1'), True);
@@ -1170,11 +1174,13 @@ begin
   A.AddTime(Ja, 50, 0);
   Ka := A.Login(PChar('Witness'), PChar('S6660003'), PChar('HWWITNESS'), PChar('10.66.0.3'), True);
   A.AddTime(Ka, 20, 0);
-  Check('three accounts reach server 12', (WaitFor(B, 'S6660001') >= 0) and (WaitFor(B, 'S6660002') >= 0) and
-    (WaitFor(B, 'S6660003') >= 0));
+  A.Login(PChar('ForgetMeLast'), PChar('S6660004'), PChar('HWFORGET4'), PChar('10.66.0.4'), True);
+  Check('four accounts reach server 12', (WaitFor(B, 'S6660001') >= 0) and (WaitFor(B, 'S6660002') >= 0) and
+    (WaitFor(B, 'S6660003') >= 0) and (WaitFor(B, 'S6660004') >= 0));
   G1 := DbId('S6660001');
   G2 := DbId('S6660002');
   G3 := DbId('S6660003');
+  G4 := DbId('S6660004');
   Code := Request(11, 'verdict', Format('a=%d;b=%d;verdict=same', [G1, G3]), '', 'Admin4');
   Check('a decision names the account', Answered(Code, 'done:'));
   Code := Request(11, 'verdict', Format('a=%d;b=%d;verdict=family', [G2, G3]), '', 'Admin4');
@@ -1188,9 +1194,9 @@ begin
   Next0 := StrToIntDef(Scalar('SELECT value FROM af_db_meta WHERE name = ''next_profile'''), 0);
   Seq0 := StrToIntDef(Scalar('SELECT value FROM af_db_meta WHERE name = ''seq'''), 0);
 
-  { AF220-05: afforget refuses while a server may still run }
+  { afforget refuses while a server may still run }
   C.Exec('UPDATE af_web_servers SET seen_at = NOW() - INTERVAL 30 SECOND WHERE server_id IN (11, 12)');
-  { AF-34: the change needs the version of the row a preview showed }
+  { the change needs the version of the row a preview showed }
   Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1)], Out1);
   Check('afforget without --dry-run and without --version: the usage', Code = 2);
   Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G1 - 1), '--version',
@@ -1230,6 +1236,8 @@ begin
     Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G1])), '--force'], Out1);
   Check('afforget --force (every server is stopped, says the one who runs it): the account is forgotten', (Code = 0) and
     (Pos('is forgotten', Out1) > 0));
+  Check('it says where the rest of it is, and nothing of tables that are not there', (Pos('README.md, Forgetting an account, step 7', Out1) > 0) and
+    (Pos('mirror', Out1) = 0));
   C.Exec('DELETE FROM af_db_meta WHERE name = ''joined_94''');
   C.Exec(Format('UPDATE af_db_profiles SET updated_by = 0 WHERE id = %d', [G3]));
   Row1 := RowOf(G1);
@@ -1257,7 +1265,7 @@ begin
   C.Exec('COMMIT');
   Check('the SQL of the README gives the same row', RowOf(G2) = Row1);
   { both took the decisions back as decisions newer than the ones the servers keep in their files,
-    at the time of the database (AF220-05: afforget took the clock of its own computer) }
+    at the time of the database (not by the clock of the computer afforget runs on) }
   Out1 := Scalar(Format('SELECT CONCAT(COUNT(*), ''|'', SUM(verdict), ''|'', MIN(decided_by), ''|'', MAX(decided_by), ''|'', ' +
     'SUM(ABS(decided - TIMESTAMPDIFF(SECOND, ''1899-12-30'', NOW()) / 86400e0) < 1e0 / 1440)) FROM af_db_verdicts ' +
     'WHERE a IN (%d, %d) OR b IN (%d, %d)', [G1, G2, G1, G2]));
@@ -1269,6 +1277,27 @@ begin
       [Code]))
   else
     Note('the database has the clock of this computer: which of the two afforget takes is not told apart here');
+
+  { the tables of an earlier Engine = mirror: the ones that hold something are named }
+  C.Exec('CREATE TABLE af_visits (server_id INT)');
+  C.Exec('CREATE TABLE af_geo (server_id INT)');
+  C.Exec('INSERT INTO af_visits VALUES (11)');
+  Code := RunForget(['--settings', A.Ini, '--account', IntToStr(G4 - 1), '--version',
+    Scalar(Format('SELECT version FROM af_db_profiles WHERE id = %d', [G4])), '--force'], Out1);
+  Check('afforget names the tables of an earlier Engine = mirror that hold something', (Code = 0) and
+    (Pos('is forgotten', Out1) > 0) and (Pos('mirror hold accounts too: af_visits.', Out1) > 0));
+  C.Exec('DROP TABLE af_visits');
+  C.Exec('DROP TABLE af_geo');
+  { without a shared database the game server does it }
+  Lines := TStringList.Create;
+  try
+    Lines.Add('Engine = mirror');
+    Lines.Add('MysqlHost = 127.0.0.1');
+    Lines.SaveToFile('afweb-mirror.ini');
+  finally Lines.Free; end;
+  Code := RunForget(['--settings', 'afweb-mirror.ini', '--account', '1', '--dry-run'], Out1);
+  Check('with another Engine it says which command does it', (Code = 1) and (Pos('/af_forget #N', Out1) > 0));
+  DeleteFile('afweb-mirror.ini');
 
   Restart(A);
   Restart(B);
@@ -1449,7 +1478,7 @@ begin
   Check('and in the database at the next exchange', WaitSql(Format('SELECT COUNT(*) FROM af_db_profiles WHERE id IN ' +
     '(%d, %d) AND name = '''' AND steam IS NULL AND IFNULL(computer, '''') = '''' AND ' +
     'IFNULL(address, '''') = '''' AND time_played = 0', [G1, GOld]), IntToStr(n), 15));
-  { AF220-01: the dates of the database did not come back into it }
+  { the dates of the database did not come back into it }
   Check('as the empty account of the library: 341 zero bytes, no last game', WaitSql(Format('SELECT COUNT(*) FROM ' +
     'af_db_profiles WHERE id IN (%d, %d) AND HEX(data) = REPEAT(''00'', 341) AND last_played IS NULL', [G1, GOld]),
     IntToStr(n), 15));
@@ -1480,7 +1509,7 @@ begin
   R := Forced(A);
   Check('the next cleanup finds none (' + R + ')', Pos('demo recorder', R) = 0);
 
-  { AF220-01 as well: a new account the script takes back (a correction) and nothing is left of }
+  { nor when a new account the script takes back (a correction) and nothing is left of }
   k := A.Login(PChar('Corrected'), PChar(''), PChar('HWCORRECT'), PChar('10.88.0.50'), True);
   A.AddTime(k, 5, 0);
   Check('a new account without Steam reaches the database', WaitSql('SELECT COUNT(*) FROM af_db_profiles WHERE ' +
@@ -1543,7 +1572,7 @@ var
   R: string;
   Old: Double;
 begin
-  WriteLn('--- E. places nobody looked up for GeoKeepDays (AF-08)');
+  WriteLn('--- E. places nobody looked up for GeoKeepDays');
   { the server that held the cutting in part D (13 of 2.1.1, or 96 without it) is gone and
     retired: nothing holds it now }
   if O.Lib <> NilHandle then Close(O);

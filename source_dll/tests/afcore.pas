@@ -1,8 +1,7 @@
 program afcore;
 
 { The parts of the AntiFake library that do not depend on the system, through its exports only,
-  so the same program runs on Windows and on Linux i386 (2.2.0, TEST-01; on the VPS part of the
-  gate TEST-13):
+  so the same program runs on Windows and on Linux i386:
   1. settings.ini is read exactly as 2.1.1 read it: curated files, the example configurations and
      several hundred random ones give the same values and the same "out of range / unknown"
      counts in both libraries (when the library of 2.1.1 is given);
@@ -11,7 +10,7 @@ program afcore;
      retention) and the completeness of the two lists: every key the parser knows is on exactly
      one of them, and the secrets are never shown;
   4. the hash of the file and whether it is the one in use, [Website] of the file and in use, and the
-     SHA-1 of settings.ini of the release (TEST-13 compares it with sha1sum);
+     SHA-1 of settings.ini of the release;
   5. changes of the text: CRLF, LF, a BOM, a comment behind the value, a key in two sections, a
      key or a section the file does not have, back to the built-in value, no line end at the
      end, refusals (a key not on the list, the wrong class, a range, the floor, nothing to change)
@@ -202,9 +201,13 @@ begin
 end;
 
 function Sha1Hex(const S: AnsiString): string;
+var
+  D: TSHA1Digest;
+  i: LongInt;
 begin
-  if S = '' then Result := LowerCase(SHA1Print(SHA1String('')))
-  else Result := LowerCase(SHA1Print(SHA1Buffer(S[1], Length(S))));
+  D := SHA1String(S);
+  Result := '';
+  for i := 0 to High(D) do Result := Result + LowerCase(IntToHex(D[i], 2));
 end;
 
 function NI(const Name: string): LongInt;
@@ -644,7 +647,7 @@ begin
     Check('the lines the parser did not take are counted (warnings 2)', O.Integers['warnings'] = 2);
   finally O.Free; end;
 
-  { AF220-07: [Website] as the file says it and as this server uses it since its start (a change of
+  { [Website] as the file says it and as this server uses it since its start (a change of
     [Website] needs a new start), and the floor a request is held to: the one in use }
   O := JsonOf('[Website]' + #13#10 + 'WebSettings = 0' + #13#10 + 'WebRetentionFloor = 30' + #13#10);
   O.Free;
@@ -668,8 +671,8 @@ begin
   finally D.Free; end;
   Check(Format('[Website] of the file (1, 90) and in use (0, 30); the floor of AddressDays in use (%d)', [Floor]), Ok);
 
-  { the SHA-1 of settings.ini of the release, as the library has it: TEST-13 compares it with
-    sha1sum, since on Linux this test computes it with the library's own unit }
+  { the SHA-1 of settings.ini of the release, as the library has it: compare it with sha1sum, since
+    on Linux this test computes it with the library's own unit }
   if FileExists(RootDir + 'settings.ini') then
   begin
     NLoad(PChar(RootDir + 'settings.ini'));
@@ -869,8 +872,8 @@ begin
   RunMaint(True);
   R := StrPas(MaintReport());
   Check('Engine = local: the cleanup runs as before', Pos('cleanup: 0 addresses, 0 names', R) = 1);
-  Check('and counts the visits it cuts (AF-02)', Pos(' computers, 0 visits, ', R) > 0);
-  { AF-01: a limit of keeping data that is no number, or empty, holds the cutting and is named }
+  Check('and counts the visits it cuts', Pos(' computers, 0 visits, ', R) > 0);
+  { a limit of keeping data that is no number, or empty, holds the cutting and is named }
   LoadNew('VisitKeepCount = 10O' + #13#10 + 'AddressDays =' + #13#10);
   RunMaint(True);
   R := StrPas(MaintReport());

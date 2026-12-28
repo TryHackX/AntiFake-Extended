@@ -14,8 +14,6 @@ const
   KIND_STEAM = 1;
   KIND_HWID = 2;
   KIND_IP = 3;
-  KIND_GEO_MATCH = 5;
-  KIND_ALL_LOC = 6;
 
   { /multi without a sort: the accounts that look the most like one person first }
   SORT_CLOSEST = -1;
@@ -82,7 +80,7 @@ const
 
   VISITS_MAGIC = $53545356;   { "VSTS": the visit section at the end of the database }
   DEF_ACTIVE_DAYS = 30;
-  AF_VERSION = '2.4.0';
+  AF_VERSION = '2.5.0';
   { where the data lives (Engine in settings.ini) }
   ENGINE_BIN = 0;      { local: the file alone }
   ENGINE_MIRROR = 1;   { the file, with a copy of it in the database for a website, read back at
@@ -141,6 +139,7 @@ type
   end;
 
   TBinaryOtherDataArray = array of TBinaryOtherData;
+  POtherList = ^TBinaryOtherDataArray;
 
   TBinaryProfile = packed record
     ActiveName: array[0..MAX_STRING_LEN-1] of Char;
@@ -207,10 +206,10 @@ type
     CountryCode: array[0..3] of Char;
     Confidence: Byte;      { 0-100: how sure the location is }
     Flags: Byte;           { see VF_ below }
-    { 2.2.0: which game servers saw this visit, bit 1 shl (MysqlServerId - 1) for the servers
-      1-16 (the two bytes that used to be filler: the size and the place of every field stay as
-      they were). 0 = not known: a visit of an older version, of a server numbered over 16, or
-      one read back from the copy of Engine = mirror, which has no column for it. }
+    { which game servers saw this visit, bit 1 shl (MysqlServerId - 1) for the servers 1-16, in the
+      two bytes that were filler before 2.2.0 (the size and the place of every field are those of
+      the format). 0 = not known: a visit of an older version, of a server numbered over 16, or one
+      read back from the copy of Engine = mirror, which has no column for it. }
     Servers: Word;
   end;
   TVisitArray = array of TVisitEntry;
@@ -346,9 +345,9 @@ type
     PlayerCommands: Boolean;
     ChatCommands: Boolean;
     DatabaseFile: string;
-    { [Website], 2.2.0: the state this server publishes for a website (af_web_servers), and
-      whether the website may change settings.ini and write the decisions of the admins
-      (af_web_requests). Read only at start; never changed from the website. }
+    { [Website]: the state this server publishes for a website (af_web_servers), and whether the
+      website may change settings.ini and write the decisions of the admins (af_web_requests). Read
+      only at start; never changed from the website. }
     WebState: Boolean;
     WebSettings: Boolean;
     WebVerdicts: Boolean;
@@ -389,7 +388,7 @@ type
   TSearchTask = record
     TaskType, PlayerID, Kind, SortMethod, TargetIndex, MaxResults: Integer;
     SearchPhrase: string;
-    SearchAll, ComparePartial, FilterFirst, FilterLast, FilterAll: Boolean;
+    SearchAll, ComparePartial, FilterFirst, FilterLast: Boolean;
     Gen: Integer;              { the slot's number of the search; see TPlayerContext.Gen }
   end;
 
@@ -405,8 +404,7 @@ type
   TForeignRows = array of TForeignRow;
 
   TSearchResult = record
-    PlayerID, TaskType, Kind, SortMethod, ResultCount, ProfileIndex, MultiAccountsCount: Integer;
-    MultiAccountsByNameCount: Integer;
+    PlayerID, TaskType, Kind, SortMethod, ResultCount, ProfileIndex: Integer;
     Success: Boolean;
     Results: array of TSearchResultItem;
     ExecutionTime, RegisterTime, LastPlayedTime: Double;
@@ -504,7 +502,7 @@ var
   JournalLastError: string = '';
   VerdictIndex: TStringList = nil;  { "a:b" -> place in Verdicts }
   { Engine = mysql (af_shared.inc): what this server changed since the last exchange with the
-    shared database. Everything but SharedGeoNew belongs to ProfilesCritSec, SharedGeoNew to
+    shared database. Everything but the two SharedGeo lists belongs to ProfilesCritSec, those to
     GeoCritSec; the per-profile lists always have the same length (SharedGrow). }
   SharedOn: Boolean = False;
   SharedQuiet: Boolean = False;       { the exchange itself stores a decision: nothing to send back }
@@ -519,6 +517,7 @@ var
   SharedVerdictCount: Integer = 0;
   SharedUndone: TVerdictArray = nil;  { decisions taken back that waited beside the file at the start }
   SharedGeoNew: TStringList = nil;    { addresses located here since the last exchange }
+  SharedGeoGone: TStringList = nil;   { addresses whose place goes out of the database (/af_forget) }
   GeoIndex: TStringList = nil;    { address -> entry in the geo cache }
 
   Contexts: array[1..MAX_SLOTS] of TPlayerContext;
@@ -528,9 +527,6 @@ var
   LoadThread: TLoadThread = nil;
   SaveThread: TSaveThread = nil;
 
-  { the geo lookups running now. They are background threads like the others (StartBackground)
-    and Cleanup waits for them with the rest (WaitBackground); the count is only kept. }
-  GeoThreadsRunning: Integer = 0;
   ShuttingDown: Boolean = False;
 
   LoadInProgress: Boolean = False;
@@ -542,6 +538,12 @@ var
   SaveInProgress: Boolean = False;
   SaveComplete: Boolean = False;
   SaveError: Boolean = False;
+  { /af_forget waits for a full write, which only the game thread starts (Notice_Line) }
+  SaveWanted: Boolean = False;
+  { 1 while /af_forget removes an account: one at a time, and no copy is put back meanwhile }
+  ForgetBusy: LongInt = 0;
+  { the script writes for the last time (Journal_Final): what a worker changes now would be lost }
+  LastWrite: Boolean = False;
 
   { what the last Login_Player did (Get_Login_Result); the game thread alone writes and reads
     them. The flags: 1 a new name, 2 a new Steam id, 4 a new computer, 8 a new address,
@@ -551,7 +553,7 @@ var
   LoginResult_HWIDIdx: Integer = -1;
   LoginResult_IPIdx: Integer = -1;
   LoginResult_Flags: Integer = 0;
-  { AF-17: the account of the last Login_Player and its values (by KIND_*) that were there and
+  { the account of the last Login_Player and its values (by KIND_*) that were there and
     active, so it did not count them: Count_Login_Rest counts them after a correction }
   LoginRestIdx: Integer = -1;
   LoginRest: array[KIND_NAME..KIND_IP] of string;

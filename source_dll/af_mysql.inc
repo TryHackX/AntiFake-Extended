@@ -157,11 +157,16 @@ begin
   Result := CodepageToUtf8(S, ConsoleCodepage);
 end;
 
+const
+  KEY_SETTING = 'MysqlServerKey';
+
 function NewMysqlConnection: TMyConnection;
 begin
   Result := TMyConnection.Create;
-  { without TLS the password goes encrypted with this key, not with one the server sends }
+  { without TLS the password goes encrypted with this key; one the server sends is taken only
+    from a server on this machine }
   Result.ServerPublicKey := Settings.MysqlServerKey;
+  Result.KeySetting := KEY_SETTING;
   Result.Host := Settings.MysqlHost;
   Result.Port := Settings.MysqlPort;
   Result.Database := Settings.MysqlDatabase;
@@ -174,6 +179,21 @@ begin
       one made after that is cut at once, or it would wait out the time limit of its server }
     if ShuttingDown then Result.Abort;
   finally LeaveCriticalSection(MirrorCS); end;
+end;
+
+{ Connect; a login refused for the lack of the key says in one short line what to do }
+procedure ConnectMysql(Conn: TMyConnection);
+begin
+  try
+    Conn.Connect;
+  except
+    on E: EMyError do
+    begin
+      if Pos(KEY_SETTING, E.Message) = 0 then raise;
+      raise Exception.Create('the login needs the key of the database server: copy its public_key.pem here and name ' +
+        'the file in ' + KEY_SETTING);
+    end;
+  end;
 end;
 
 { closes and frees a connection made by NewMysqlConnection }
@@ -267,12 +287,7 @@ begin
     MyInt(Length(Profiles[i].Visits)) + ', ' + Stamp + ')');
   for Kind := KIND_NAME to KIND_IP do
   begin
-    case Kind of
-      KIND_NAME: Arr := Profiles[i].OtherNames;
-      KIND_STEAM: Arr := Profiles[i].OtherSteams;
-      KIND_HWID: Arr := Profiles[i].OtherHWIDs;
-    else Arr := Profiles[i].OtherIPs;
-    end;
+    Arr := OtherListOf(Profiles[i], Kind)^;
     for j := 0 to High(Arr) do
     begin
       if GetOtherDataString(Arr[j]) = '' then Continue;
@@ -291,9 +306,8 @@ begin
       Key := MyDate(Started);
       if Key = 'NULL' then Continue;
       { The key holds whole seconds: a second visit of the account that started in the same second
-        took the place of the first, and a database read back from the copy had one visit less.
-        The later one goes in as many whole seconds later as it takes (the copy only; the file
-        keeps the real start). }
+        would take the place of the first. The later one goes in as many whole seconds later as it
+        takes (the copy only; the file keeps the real start). }
       D := Started;
       m := 0;
       while Taken(Key) and (m < MAX_VISITS_HARD + 1) do
@@ -362,7 +376,7 @@ begin
   try
     try
       Conn := NewMysqlConnection;
-      Conn.Connect;
+      ConnectMysql(Conn);
       Server := Conn.ServerVersion;
       EnterCriticalSection(MirrorCS);
       try
@@ -498,32 +512,9 @@ end;
 
 { ---------------- the database as the source ----------------
 
-  Engine = mysql, at start, on the load thread: the newer of the copy in the tables and the
-  file is read. True when the tables were read and are in memory now; False leaves the work
-  to the file, and LoadNote says why. Nothing in memory is touched until everything has been
-  read. }
-
-procedure SetFreshHwid(var P: TProfileData; const V: string);
-var
-  Len: Integer;
-begin
-  FillChar(P.Profile.ActiveHWID, SizeOf(P.Profile.ActiveHWID), 0);
-  Len := Length(V);
-  if Len >= SizeOf(P.Profile.ActiveHWID) then Len := SizeOf(P.Profile.ActiveHWID) - 1;
-  if Len > 0 then Move(V[1], P.Profile.ActiveHWID, Len);
-  P.Profile.ActiveHWIDLen := Len;
-end;
-
-procedure SetFreshIP(var P: TProfileData; const V: string);
-var
-  Len: Integer;
-begin
-  FillChar(P.Profile.ActiveIP, SizeOf(P.Profile.ActiveIP), 0);
-  Len := Length(V);
-  if Len >= SizeOf(P.Profile.ActiveIP) then Len := SizeOf(P.Profile.ActiveIP) - 1;
-  if Len > 0 then Move(V[1], P.Profile.ActiveIP, Len);
-  P.Profile.ActiveIPLen := Len;
-end;
+  Engine = mirror, at start, on the load thread: the newer of the copy in the tables and the file is
+  read. True when the tables were read and are in memory now; False leaves the work to the file, and
+  LoadNote says why. Nothing in memory is touched until everything has been read. }
 
 { how new the file is, with its journal, in UTC; 0 when there is no file (a journal alone
   cannot be read, so it does not count) }
@@ -564,7 +555,7 @@ begin
   Conn := NewMysqlConnection;
   try
     try
-      Conn.Connect;
+      ConnectMysql(Conn);
       PrepareMysqlTables(Conn);
       { the six tables are read in one snapshot, so a copy written meanwhile is not half in it }
       Conn.Exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
@@ -623,10 +614,13 @@ begin
         begin
           Idx := Cur.Int(0);
           if (Idx < 0) or (Idx >= Count) then Continue;
-          SetProfileName(Fresh[Idx], FromDbText(Cur.Str(1)));
-          SetProfileSteam(Fresh[Idx], Cur.Str(2));
-          SetFreshHwid(Fresh[Idx], FromDbText(Cur.Str(3)));
-          SetFreshIP(Fresh[Idx], Cur.Str(4));
+          with Fresh[Idx].Profile do
+          begin
+            PutText(ActiveName, ActiveNameLen, MAX_STRING_LEN, FromDbText(Cur.Str(1)));
+            PutText(ActiveSteam, ActiveSteamLen, High(ActiveSteam), Cur.Str(2));
+            PutText(ActiveHWID, ActiveHWIDLen, High(ActiveHWID), FromDbText(Cur.Str(3)));
+            PutText(ActiveIP, ActiveIPLen, High(ActiveIP), Cur.Str(4));
+          end;
           Fresh[Idx].Profile.RegisterTime := Cur.Date(5);
           Fresh[Idx].Profile.LastPlayedTime := Cur.Date(6);
           Fresh[Idx].Profile.TimePlayed := Cur.Int(7);
@@ -733,10 +727,10 @@ begin
         end;
       finally Cur.Free; end;
 
-      { Everything is read: now it replaces what is in memory. It is put right first and the
-        lists change hands in one step under the locks: they used to be copied there entry by
-        entry, into lists made after the old ones were thrown away - lists that could not be
-        had any more (the memory of a 32-bit server) left the server without any. }
+      { Everything is read: now it replaces what is in memory. It is put right first and the lists
+        change hands in one step under the locks. Copied there entry by entry, into lists made after
+        the old ones are thrown away, lists that cannot be had (the memory of a 32-bit server) would
+        leave the server without any. }
       for i := 0 to Count - 1 do MarkProfileFirstUsed(Fresh[i]);
       SetLength(Kept, VerdN + 100);
       KeptN := 0;
@@ -975,7 +969,7 @@ begin
     try
       Conn := NewMysqlConnection;
       Conn.IOTimeoutMs := 10000;
-      Conn.Connect;
+      ConnectMysql(Conn);
       Cur := Conn.Open(SQL);
       try
         while Cur.Next do
@@ -1045,6 +1039,7 @@ end;
   account Idx of this server used as well }
 function ForeignLinks(Idx, KindMask: Integer; out Rows: TForeignRows; out Why: string): Boolean;
 var
+  Others: POtherList;
   K, j: Integer;
   Cond, List, V: string;
 begin
@@ -1060,35 +1055,13 @@ begin
     try
       if (Idx < 0) or (Idx >= ProfileCount) then
         Exit(True);
-      case K of
-        KIND_NAME:
-          for j := 0 to Min(High(Profiles[Idx].OtherNames), 199) do
-          begin
-            V := MyStr(DbText(GetOtherDataString(Profiles[Idx].OtherNames[j])));
-            if List <> '' then List := List + ', ';
-            List := List + V;
-          end;
-        KIND_STEAM:
-          for j := 0 to Min(High(Profiles[Idx].OtherSteams), 199) do
-          begin
-            V := MyStr(GetOtherDataString(Profiles[Idx].OtherSteams[j]));
-            if List <> '' then List := List + ', ';
-            List := List + V;
-          end;
-        KIND_HWID:
-          for j := 0 to Min(High(Profiles[Idx].OtherHWIDs), 199) do
-          begin
-            V := MyStr(GetOtherDataString(Profiles[Idx].OtherHWIDs[j]));
-            if List <> '' then List := List + ', ';
-            List := List + V;
-          end;
-        KIND_IP:
-          for j := 0 to Min(High(Profiles[Idx].OtherIPs), 199) do
-          begin
-            V := MyStr(GetOtherDataString(Profiles[Idx].OtherIPs[j]));
-            if List <> '' then List := List + ', ';
-            List := List + V;
-          end;
+      Others := OtherListOf(Profiles[Idx], K);
+      for j := 0 to Min(High(Others^), 199) do
+      begin
+        V := GetOtherDataString(Others^[j]);
+        if K = KIND_NAME then V := DbText(V);
+        if List <> '' then List := List + ', ';
+        List := List + MyStr(V);
       end;
     finally
       UnlockProfiles;

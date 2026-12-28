@@ -2,18 +2,17 @@
   AntiFake Extended - the accounts: what is in one, how one is found and what a login writes.
   --------------------------------------------------------------------------------------- }
 
-{ An entry is one the account still uses when it is the one it played with last, or when it
-  was used inside the last ActiveDays days. The stored IsActive said 1 for everything ever
-  written, so "active only" showed the whole history; this is the question it was meant to ask.
-  ActiveDays = 0 brings the old behaviour back: everything counts. }
+{ An entry is one the account still uses when it is the one it played with last, or when it was used
+  inside the last ActiveDays days. The stored IsActive is 1 for everything ever written, so it
+  cannot say that. With ActiveDays = 0 everything counts. }
 function EntryIsActive(const E: TBinaryOtherData; NowTime: Double): Boolean;
 begin
   Result := (E.LastUsed = 1) or (Settings.ActiveDays <= 0) or
             (NowTime - E.LastUsedDate <= Settings.ActiveDays);
 end;
 
-{ the oldest entry of a kind is the one the account started with; every new entry used to be
-  marked as the first one, so the filter passed everything. The caller holds ProfilesCritSec. }
+{ the oldest entry of a kind is the one the account started with, and the only one marked as the
+  first. The caller holds ProfilesCritSec. }
 procedure MarkFirstUsed(var Arr: TBinaryOtherDataArray);
 var
   i, Best: Integer;
@@ -87,9 +86,9 @@ var
     q := IndexFirst(Idx, K);
     if q < 0 then Exit;
     Run.Clear;
-    { Seen counts the accounts, this one too: "more accounts than Cap" is Seen > Cap. AF-19: the
-      index holds a line per address (taking one address out leaves the others), so one account
-      with three addresses of a network was three and broke the limit alone; it is one now }
+    { Seen counts the accounts, this one too: "more accounts than Cap" is Seen > Cap. The index
+      holds a line per address (taking one address out leaves the others), so an account with three
+      addresses of a network stands there three times and is counted once }
     Seen := 1;
     while (q >= 0) and (q < Idx.Count) and (Idx[q] = K) do
     begin
@@ -110,8 +109,8 @@ var
         Links.Objects[Had] := TObject(PtrInt(Integer(PtrInt(Links.Objects[Had])) or Bit))
       else
       begin
-        { AF-26: a full list takes no new account, but the ones on it still get this signal -
-          stopping here left it out for those after a new one, by the order of the index }
+        { a full list takes no new account, but the ones on it still get this signal: stopping here
+          would leave it out for those after a new one, by the order of the index }
         if Links.Count >= Settings.MultiMaxLinks then Continue;
         Links.AddObject(Slot, TObject(PtrInt(Bit)));
       end;
@@ -162,10 +161,10 @@ begin
 end;
 
 const
-  { One list of one account never grows past this. Its length is a 16-bit number in the file,
-    and a list that ran past 65535 (a player changing names in a loop for weeks, with
-    NameDays = 0) made every account behind it unreadable. A full list gives up the entry
-    used least recently instead. }
+  { One list of one account never grows past this. Its length is a 16-bit number in the file, and a
+    list that runs past 65535 (a player changing names in a loop for weeks, with NameDays = 0) would
+    make every account behind it unreadable. A full list gives up the entry used least recently
+    instead. }
   MAX_OTHER_ENTRIES = 10000;
 
 { the entry of a full list that was used least recently goes, with its places in the indexes;
@@ -186,109 +185,51 @@ begin
   SetLength(Arr, Length(Arr) - 1);
 end;
 
+{ Value was used by an account just now: its entry in the list of the kind, which comes into the list
+  when it is new (LoginResult_Flags). The place in the list; the caller holds ProfilesCritSec. }
 function UpdateOrAddOther(ProfileIdx, Kind: Integer; const Value: string; IncLoginCount: Boolean): Integer;
-var i, Len: Integer; Found: Boolean; NowTime: Double;
+var
+  List: POtherList;
+  Idx, Net: TStringList;
+  i: Integer;
+  NowTime: Double;
 begin
-  Result := -1; Found := False; NowTime := Now;
+  Result := -1;
+  NowTime := Now;
   MarkDirty(ProfileIdx);
-  case Kind of
-    KIND_NAME: Len := Length(Profiles[ProfileIdx].OtherNames);
-    KIND_STEAM: Len := Length(Profiles[ProfileIdx].OtherSteams);
-    KIND_HWID: Len := Length(Profiles[ProfileIdx].OtherHWIDs);
-    KIND_IP: Len := Length(Profiles[ProfileIdx].OtherIPs);
-  else Exit;
-  end;
-  for i := 0 to Len - 1 do
-    case Kind of
-      KIND_NAME:
-        if GetOtherDataString(Profiles[ProfileIdx].OtherNames[i]) = Value then
-        begin Found := True; Result := i;
-          Profiles[ProfileIdx].OtherNames[i].IsActive := 1;
-          Profiles[ProfileIdx].OtherNames[i].LastUsed := 1;
-          if IncLoginCount then Inc(Profiles[ProfileIdx].OtherNames[i].LoginCount);
-          Profiles[ProfileIdx].OtherNames[i].LastUsedDate := NowTime;
-        end else Profiles[ProfileIdx].OtherNames[i].LastUsed := 0;
-      KIND_STEAM:
-        if GetOtherDataString(Profiles[ProfileIdx].OtherSteams[i]) = Value then
-        begin Found := True; Result := i;
-          Profiles[ProfileIdx].OtherSteams[i].IsActive := 1;
-          Profiles[ProfileIdx].OtherSteams[i].LastUsed := 1;
-          if IncLoginCount then Inc(Profiles[ProfileIdx].OtherSteams[i].LoginCount);
-          Profiles[ProfileIdx].OtherSteams[i].LastUsedDate := NowTime;
-        end else Profiles[ProfileIdx].OtherSteams[i].LastUsed := 0;
-      KIND_HWID:
-        if GetOtherDataString(Profiles[ProfileIdx].OtherHWIDs[i]) = Value then
-        begin Found := True; Result := i;
-          Profiles[ProfileIdx].OtherHWIDs[i].IsActive := 1;
-          Profiles[ProfileIdx].OtherHWIDs[i].LastUsed := 1;
-          if IncLoginCount then Inc(Profiles[ProfileIdx].OtherHWIDs[i].LoginCount);
-          Profiles[ProfileIdx].OtherHWIDs[i].LastUsedDate := NowTime;
-        end else Profiles[ProfileIdx].OtherHWIDs[i].LastUsed := 0;
-      KIND_IP:
-        if GetOtherDataString(Profiles[ProfileIdx].OtherIPs[i]) = Value then
-        begin Found := True; Result := i;
-          Profiles[ProfileIdx].OtherIPs[i].IsActive := 1;
-          Profiles[ProfileIdx].OtherIPs[i].LastUsed := 1;
-          if IncLoginCount then Inc(Profiles[ProfileIdx].OtherIPs[i].LoginCount);
-          Profiles[ProfileIdx].OtherIPs[i].LastUsedDate := NowTime;
-        end else Profiles[ProfileIdx].OtherIPs[i].LastUsed := 0;
-    end;
-  if not Found then
-  begin
-    if Len >= MAX_OTHER_ENTRIES then
+  List := OtherListOf(Profiles[ProfileIdx], Kind);
+  if List = nil then Exit;
+  for i := 0 to High(List^) do
+    if GetOtherDataString(List^[i]) = Value then
     begin
-      case Kind of
-        KIND_NAME: DropLeastUsed(Profiles[ProfileIdx].OtherNames, nil, nil, ProfileIdx);
-        KIND_STEAM: DropLeastUsed(Profiles[ProfileIdx].OtherSteams, SteamIndex, nil, ProfileIdx);
-        KIND_HWID: DropLeastUsed(Profiles[ProfileIdx].OtherHWIDs, HwidIndex, nil, ProfileIdx);
-        KIND_IP: DropLeastUsed(Profiles[ProfileIdx].OtherIPs, IpIndex, Net24Index, ProfileIdx);
-      end;
-      Dec(Len);
-    end;
-    Result := Len;
-    case Kind of
-      KIND_NAME: begin
-        SetLength(Profiles[ProfileIdx].OtherNames, Len + 1);
-        Profiles[ProfileIdx].Profile.OtherNamesCount := Len + 1;
-        FillChar(Profiles[ProfileIdx].OtherNames[Len], SizeOf(TBinaryOtherData), 0);
-        SetOtherDataString(Profiles[ProfileIdx].OtherNames[Len], Value);
-        with Profiles[ProfileIdx].OtherNames[Len] do begin IsActive := 1; LastUsed := 1; LoginCount := 1; FirstUsedDate := NowTime; LastUsedDate := NowTime; end;
-        MarkFirstUsed(Profiles[ProfileIdx].OtherNames);
-        LoginResult_Flags := LoginResult_Flags or 1;
-      end;
-      KIND_STEAM: begin
-        SetLength(Profiles[ProfileIdx].OtherSteams, Len + 1);
-        Profiles[ProfileIdx].Profile.OtherSteamsCount := Len + 1;
-        IndexAdd(SteamIndex, Value, ProfileIdx);
-        FillChar(Profiles[ProfileIdx].OtherSteams[Len], SizeOf(TBinaryOtherData), 0);
-        SetOtherDataString(Profiles[ProfileIdx].OtherSteams[Len], Value);
-        with Profiles[ProfileIdx].OtherSteams[Len] do begin IsActive := 1; LastUsed := 1; LoginCount := 1; FirstUsedDate := NowTime; LastUsedDate := NowTime; end;
-        MarkFirstUsed(Profiles[ProfileIdx].OtherSteams);
-        LoginResult_Flags := LoginResult_Flags or 2;
-      end;
-      KIND_HWID: begin
-        SetLength(Profiles[ProfileIdx].OtherHWIDs, Len + 1);
-        Profiles[ProfileIdx].Profile.OtherHWIDsCount := Len + 1;
-        IndexAdd(HwidIndex, Value, ProfileIdx);
-        FillChar(Profiles[ProfileIdx].OtherHWIDs[Len], SizeOf(TBinaryOtherData), 0);
-        SetOtherDataString(Profiles[ProfileIdx].OtherHWIDs[Len], Value);
-        with Profiles[ProfileIdx].OtherHWIDs[Len] do begin IsActive := 1; LastUsed := 1; LoginCount := 1; FirstUsedDate := NowTime; LastUsedDate := NowTime; end;
-        MarkFirstUsed(Profiles[ProfileIdx].OtherHWIDs);
-        LoginResult_Flags := LoginResult_Flags or 4;
-      end;
-      KIND_IP: begin
-        SetLength(Profiles[ProfileIdx].OtherIPs, Len + 1);
-        Profiles[ProfileIdx].Profile.OtherIPsCount := Len + 1;
-        IndexAdd(IpIndex, Value, ProfileIdx);
-        IndexAdd(Net24Index, Net24Of(Value), ProfileIdx);
-        FillChar(Profiles[ProfileIdx].OtherIPs[Len], SizeOf(TBinaryOtherData), 0);
-        SetOtherDataString(Profiles[ProfileIdx].OtherIPs[Len], Value);
-        with Profiles[ProfileIdx].OtherIPs[Len] do begin IsActive := 1; LastUsed := 1; LoginCount := 1; FirstUsedDate := NowTime; LastUsedDate := NowTime; end;
-        MarkFirstUsed(Profiles[ProfileIdx].OtherIPs);
-        LoginResult_Flags := LoginResult_Flags or 8;
-      end;
-    end;
-  end;
+      Result := i;
+      List^[i].IsActive := 1;
+      List^[i].LastUsed := 1;
+      if IncLoginCount then Inc(List^[i].LoginCount);
+      List^[i].LastUsedDate := NowTime;
+    end
+    else
+      List^[i].LastUsed := 0;
+  if Result >= 0 then Exit;
+
+  Idx := OtherIndexOf(Kind);
+  if Kind = KIND_IP then Net := Net24Index else Net := nil;
+  if Length(List^) >= MAX_OTHER_ENTRIES then DropLeastUsed(List^, Idx, Net, ProfileIdx);
+  Result := Length(List^);
+  SetLength(List^, Result + 1);
+  FillChar(List^[Result], SizeOf(TBinaryOtherData), 0);
+  SetOtherDataString(List^[Result], Value);
+  List^[Result].IsActive := 1;
+  List^[Result].LastUsed := 1;
+  List^[Result].LoginCount := 1;
+  List^[Result].FirstUsedDate := NowTime;
+  List^[Result].LastUsedDate := NowTime;
+  MarkFirstUsed(List^);
+  CountOthers(Profiles[ProfileIdx], Profiles[ProfileIdx].Profile);
+  if Idx <> nil then IndexAdd(Idx, Value, ProfileIdx);
+  if Net <> nil then IndexAdd(Net, Net24Of(Value), ProfileIdx);
+  { 1 a new name, 2 a Steam id, 4 a computer, 8 an address }
+  LoginResult_Flags := LoginResult_Flags or (1 shl Kind);
 end;
 
 procedure QuickSortBySimilarity(var Arr: array of TSearchResultItem; Left, Right: Integer);
@@ -296,8 +237,8 @@ var
   I, J: Integer;
   Pivot, Temp: TSearchResultItem;
 
-  { the more alike first; of two as alike the lower account number (AF-31: the same answer
-    whatever order the list was read in) }
+  { the more alike first; of two as alike the lower account number (the same answer whatever order
+    the list was read in) }
   function Before(const A, B: TSearchResultItem): Boolean;
   begin
     Result := (A.Similarity > B.Similarity) or
@@ -326,11 +267,10 @@ begin
   if I < Right then QuickSortBySimilarity(Arr, I, Right);
 end;
 
-{ A name reaches us one byte per character - the page the game console draws, or the Polish
-  page a Polish client sends - and now and then as UTF-8. Comparing two nicks needs plain
-  letters either way. The old version replaced UTF-8 letters only, so a single-byte name
-  written with L-slash lost that letter completely and every comparison with it was too low.
-  Where the two pages disagree the Polish letter wins: this is a Polish server. }
+{ A name reaches us one byte per character - the page the game console draws, or the Polish page a
+  Polish client sends - and now and then as UTF-8. Comparing two nicks needs plain letters either
+  way: a letter that is lost makes every comparison with the name too low. Where the two pages
+  disagree the Polish letter wins: this is a Polish server. }
 { The fuzzy search runs this and SanitizeString over every account there is, so the text is
   written into a string made at its full length once (no letter comes out as two), instead of
   growing one letter at a time. }

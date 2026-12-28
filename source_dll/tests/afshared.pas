@@ -54,6 +54,11 @@ type
   TSlotFlag = function(Slot: LongInt): Boolean; cdecl;
   TSelect = procedure(Slot: LongInt); cdecl;
   TItemText = function(ItemIdx: LongInt): PChar; cdecl;
+  TRunCmd = function(Slot: LongInt; Cmd, Params: PChar; IsAdmin: Boolean; Who: PChar): LongInt; cdecl;
+  TSlotCount = function(Slot: LongInt): LongInt; cdecl;
+  TSlotLine = function(Slot, Index: LongInt): PChar; cdecl;
+  TSlotDrop = procedure(Slot, Count: LongInt); cdecl;
+  TPlaceOf = function(IP: PChar): PChar; cdecl;
 
   TServer = record
     Id: LongInt;
@@ -78,6 +83,13 @@ type
     SelectResult: TSelect;
     ResultCount: TCount;
     ItemTime: TItemText;
+    RunCmd: TRunCmd;
+    SlotBusy: TSlotFlag;
+    OutCount: TSlotCount;
+    OutLine: TSlotLine;
+    OutDrop: TSlotDrop;
+    NoticeLine: TReport;
+    PlaceOf: TPlaceOf;
   end;
 
 var
@@ -87,7 +99,7 @@ var
   n0, i, Ia, Ib, Ja, Jb, Da, k: LongInt;
   Names0: array of AnsiString;
   Same: Boolean;
-  S: AnsiString;
+  S, Told: AnsiString;
   Seq0: Int64;
   Held: TFileStream;
 
@@ -115,19 +127,24 @@ begin
   finally F1.Free; end;
 end;
 
-{ the log both servers write, read without holding it }
-function LogHas(const Text: AnsiString): Boolean;
+{ a file, read without holding it }
+function FileHas(const Path, Text: AnsiString): Boolean;
 var
   F: TFileStream;
   Buf: AnsiString;
 begin
-  F := TFileStream.Create('logs' + DirectorySeparator + 'antifake' + DirectorySeparator + 'antifake.log',
-    fmOpenRead or fmShareDenyNone);
+  F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
   try
     SetLength(Buf, F.Size);
     if Length(Buf) > 0 then SetLength(Buf, F.Read(Buf[1], Length(Buf)));
   finally F.Free; end;
   Result := Pos(Text, Buf) > 0;
+end;
+
+{ the log both servers write }
+function LogHas(const Text: AnsiString): Boolean;
+begin
+  Result := FileHas('logs' + DirectorySeparator + 'antifake' + DirectorySeparator + 'antifake.log', Text);
 end;
 
 procedure DeleteMatching(const Mask: AnsiString);
@@ -211,6 +228,26 @@ begin
   Srv.SelectResult := TSelect(GetProcedureAddress(Srv.Lib, 'Select_Task_Result'));
   Srv.ResultCount := TCount(GetProcedureAddress(Srv.Lib, 'Get_Result_Count'));
   Srv.ItemTime := TItemText(GetProcedureAddress(Srv.Lib, 'Get_Result_Item_TimePlayed'));
+  Srv.RunCmd := TRunCmd(GetProcedureAddress(Srv.Lib, 'Run_Command'));
+  Srv.SlotBusy := TSlotFlag(GetProcedureAddress(Srv.Lib, 'Command_Busy'));
+  Srv.OutCount := TSlotCount(GetProcedureAddress(Srv.Lib, 'Out_Count'));
+  Srv.OutLine := TSlotLine(GetProcedureAddress(Srv.Lib, 'Out_Line'));
+  Srv.OutDrop := TSlotDrop(GetProcedureAddress(Srv.Lib, 'Out_Drop'));
+  Srv.NoticeLine := TReport(GetProcedureAddress(Srv.Lib, 'Notice_Line'));
+  Srv.PlaceOf := TPlaceOf(GetProcedureAddress(Srv.Lib, 'Get_Geo_String'));
+end;
+
+{ a command of the console and its answer }
+function Command(var Srv: TServer; const Cmd, Params: AnsiString): AnsiString;
+var
+  T, k: LongInt;
+begin
+  Result := '';
+  Srv.RunCmd(33, PChar(Cmd), PChar(Params), True, PChar('tester'));
+  T := 0;
+  while (T < 1000) and Srv.SlotBusy(33) do begin Sleep(10); Inc(T); end;
+  for k := 0 to Srv.OutCount(33) - 1 do Result := Result + StrPas(Srv.OutLine(33, k)) + #10;
+  Srv.OutDrop(33, Srv.OutCount(33));
 end;
 
 { the seconds of the newest visit of an account, -1 when it has none }
@@ -364,7 +401,7 @@ begin
   C.Exec('DROP TABLE IF EXISTS af_db_verdicts');
   C.Exec('DROP TABLE IF EXISTS af_db_geo');
   C.Exec('DROP TABLE IF EXISTS af_db_meta');
-  { 2.2.0: the tables of a website; the limits a website set for every server would count }
+  { the tables of a website; the limits a website set for every server would count }
   C.Exec('DROP TABLE IF EXISTS af_web_servers');
   C.Exec('DROP TABLE IF EXISTS af_web_requests');
   C.Exec('DROP TABLE IF EXISTS af_web_shared');
@@ -577,6 +614,57 @@ begin
   Ia := A.BySteam(PChar('S777001'));
   Check('after a new start everything comes back from the database', (not A.LoadFailed()) and (A.Count() = B.Count()) and
     (Ia >= 0) and (TimeOf(A, Ia) = 135));
+
+  { ---- 7b. /af_forget on server 11: account #199, a Steam account and an address of its own, whose last game
+    is made older (LastPlayedTime in the bytes of the account), with a decision and a place ---- }
+  Check('/af_forget: an account that played a moment ago may be on another server right now',
+    Pos('maybe on another server', Command(A, 'af_forget', '#199')) > 0);
+  A.SetVerdict(0, 199, 2, PChar('tester'));
+  WaitScalar('SELECT COUNT(*) FROM af_db_verdicts WHERE verdict = 2 AND decided_by = ''tester''', '1');
+  S := '3139322E302E322E323031' + StringOfChar('0', 106) + '546573746C616E64' + StringOfChar('0', 886);
+  C.Exec('START TRANSACTION');
+  C.Exec('UPDATE af_db_meta SET value = value + 1 WHERE name = ''seq''');
+  C.Exec('UPDATE af_db_profiles SET data = CONCAT(SUBSTR(data, 1, 172), UNHEX(''000000000070E540''), SUBSTR(data, 181)), ' +
+    'version = version + 1, updated_by = 99, seq = (SELECT value FROM af_db_meta WHERE name = ''seq'') WHERE steam = ''S50000200''');
+  C.Exec('INSERT INTO af_db_geo (address, data, looked_up, seq, updated_by) VALUES (''192.0.2.201'', UNHEX(''' + S + '''), 46000, ' +
+    '(SELECT value FROM af_db_meta WHERE name = ''seq''), 99)');
+  C.Exec('COMMIT');
+  k := 0;
+  while (k < 120) and ((Pos('Testland', StrPas(A.PlaceOf('192.0.2.201'))) = 0) or (Pos('Testland', StrPas(B.PlaceOf('192.0.2.201'))) = 0)) do
+  begin
+    Sleep(100);
+    Inc(k);
+  end;
+  S := Command(A, 'af_forget', '#199');
+  Check('/af_forget shows the account of the shared database', (k < 120) and (Pos('#199 Synth0200 | Steam S50000200', S) > 0));
+  S := Command(A, 'af_forget', '#199 ' + Copy(S, Pos('/af_forget #199 ', S) + 16, 4));
+  Check('and removes it', Pos('Removing account #199', S) > 0);
+  Told := '';
+  k := 0;
+  while (k < 3000) and (Pos('Logs are not touched', Told) = 0) do
+  begin
+    S := StrPas(A.NoticeLine());
+    Told := Told + S;
+    if S = '' then Sleep(10);
+    Inc(k);
+  end;
+  Check('who asked hears that the shared database has it out', (Pos('Account #199 is removed from the database', Told) > 0) and
+    (Pos('It is out of the shared database', Told) > 0) and (Pos('copies hold it for up to 7 day(s)', Told) > 0));
+  Check('its row is the empty account', Scalar('SELECT CONCAT(LENGTH(data), ''|'', name, ''|'', IFNULL(steam, ''-''), ''|'', IFNULL(address, ''-''), ''|'', ' +
+    'IFNULL(last_played, ''-''), ''|'', data = REPEAT(CHAR(0), 341)) FROM af_db_profiles WHERE id = 200') = '341||-||-|1');
+  Check('the decision about it is taken back', Scalar('SELECT COUNT(*) FROM af_db_verdicts WHERE (a = 200 OR b = 200) AND verdict <> 0') = '0');
+  Check('the place of its address is gone', Scalar('SELECT COUNT(*) FROM af_db_geo WHERE address = ''192.0.2.201''') = '0');
+  k := 0;
+  while (k < 120) and (StrPas(B.NameOf(199)) <> '') do begin Sleep(100); Inc(k); end;
+  Check('server 12 has the account empty, and the decision about it is gone there too', (B.BySteam(PChar('S50000200')) < 0) and
+    (StrPas(B.NameOf(199)) = '') and WaitVerdict(B, 0, 199, ''));
+  { a server of an older version keeps the place until GeoKeepDays }
+  if ParamCount < 8 then
+    Check('and the place of the address', StrPas(B.PlaceOf('192.0.2.201')) = 'Unknown');
+  for S in TStringArray.Create(A.Db, A.Db + '.bak', ChangeFileExt(A.Db, '.shared'), ChangeFileExt(A.Db, '.jrn')) do
+    Check(ExtractFileName(S) + ' holds nothing of the account', not FileHas(S, 'S50000200') and not FileHas(S, 'Synth0200') and
+      not FileHas(S, '192.0.2.201'));
+  Check('the account beside it is whole', (StrPas(A.NameOf(198)) = 'Synth0199') and (StrPas(B.NameOf(200)) = 'Synth0201'));
 
   { ---- 8. server 11 starts without the database ---- }
   Close(A);

@@ -120,6 +120,7 @@ var
   Pool: array of string;
   LongNick: string;
   Probe: TStringList;
+  Hidden: string;
   Rover: LongInt;
 
 procedure Violation(const Where, What, Line: string);
@@ -745,12 +746,13 @@ const
     'visits|today', 'visits|{l} sort:latest+', 'visits|{l} sort:foo', 'visits|7', 'uniquevisits|{l} sort:first- 2026-01-01..2026-12-31',
     'locations|sort:first', 'visitstats|7', 'visitstats|yesterday..today', 'visitsof|PL 30', 'lastvisits|sort:time today',
     'lastvisitors|sort:first', '!lastvisitors|sort:count+ yesterday');
-  AdminOnly: array[0..21] of string = (
+  AdminOnly: array[0..25] of string = (
     'multi|{o}', 'multi|{i}', 'multi|{n}', 'multi|strong', 'multi|top', 'multi|topaddresses', 'multi|stats',
     'multi|count', 'multip|1', 'multiid|{s}',
     'multiset|', 'multiset|1 2 same', 'multiset|1 2 clear', 'multiset|1 1 same', 'multiset|1 2 maybe',
     'steamstatus|', 'storage|', 'storage|backups',
-    'multi|"{o}"', 'multi|Top Gun', 'multi|#99999', 'multi|id-');
+    'multi|"{o}"', 'multi|Top Gun', 'multi|#99999', 'multi|id-',
+    'af_forget|', 'af_forget|{i}', 'af_forget|#8', 'afforget|8 nocode');
   AdminMore: array[0..2] of string = ('storage|restore', 'storage|restore nothing-here.dat', 'storage|mirror');
   Pages: array[0..4] of string = ('af_next|', 'af_prev|', 'af_page|999', 'af_page|1', 'afnext|');
 
@@ -842,7 +844,7 @@ end;
 
 procedure AddKnown;
 const
-  Words: array[0..68] of string = ('af_search', 'afsearch', 'searchall', 'smartsearch', 'advancedsearch',
+  Words: array[0..70] of string = ('af_search', 'afsearch', 'searchall', 'smartsearch', 'advancedsearch',
     'privacy', 'privacyall', 'checkp', 'checkd', 'statusa', 'af_status', 'afstatus', 'mystatus', 'mynames',
     'listprofiles', 'listprofilesonline', 'listonline', 'online', 'showid', 'showprofileid', 'visits',
     'uniquevisits', 'uvisits', 'locations', 'visitstats', 'visitmetrics', 'visitsof', 'whofrom', 'locate',
@@ -850,7 +852,8 @@ const
     'multiset', 'setmulti', 'storage', 'afstorage', 'antifake', 'af_help', 'afhelp', 'af_next', 'afnext',
     'af_prev', 'afprev', 'af_page', 'afpage', 'lastvisits', 'lastvisitors',
     'visitsp', 'visitsid', 'visitsi', 'uniquevisitsp', 'uniquevisitsid', 'uniquevisitsi', 'locationsp',
-    'locationsid', 'locationsi', 'statusap', 'statusaid', 'af_days', 'afdays', 'af_balance', 'afbalance', 'af_pair', 'afpair');
+    'locationsid', 'locationsi', 'statusap', 'statusaid', 'af_days', 'afdays', 'af_balance', 'afbalance', 'af_pair', 'afpair',
+    'af_forget', 'afforget');
   More: array[0..17] of string = ('statusai', 'steamp', 'steamid', 'steami', 'multip', 'multiid', 'multii',
     'locatep', 'locateid', 'locatei', 'privacyp', 'privacyid', 'privacyi', 'privacyallp', 'privacyallid',
     'privacyalli', 'checkpp', 'showlocatep');
@@ -946,6 +949,41 @@ begin
     if (Pos('First visit', Probe.Text) = 0) or (Pos(FormatDateTime('yyyy-mm-dd', Now - 5), Copy(Probe.Text, 1, Pos('| PL ', Probe.Text))) = 0) or
        (Pos('| DE ', Probe.Text) < Pos('| PL ', Probe.Text)) then
       Violation('small / admin / locations Globetrotter sort:first', 'the first country is not on top with its first visit', Probe.Text);
+    { !checkd by an address: a player finds somebody else by the two numbers that are shown and by
+      nothing more, and their own whole one }
+    UseIni(V_PLAYER_ALL, '');
+    Hidden := OnIP[4];
+    Rover := Pos('.', Hidden);
+    Rover := Rover + Pos('.', Copy(Hidden, Rover + 1, MaxInt));
+    Ask(V_PLAYER_ALL, 'checkd', 'i ' + Copy(Hidden, 1, Rover), Probe);
+    if Pos('#3 | ', Probe.Text) = 0 then
+      Violation('small / player-all / checkd i <two numbers>', 'the account is not found', Probe.Text);
+    for Rover := Rover + 1 to Length(Hidden) do
+    begin
+      Ask(V_PLAYER_ALL, 'checkd', 'i ' + Copy(Hidden, 1, Rover), Probe);
+      if Pos('#3 | ', Probe.Text) > 0 then
+        Violation('small / player-all / checkd i <more than two numbers>', 'the hidden numbers can be guessed', Probe.Text);
+    end;
+    Ask(V_PLAYER_ALL, 'checkd', 'i ' + OnIP[ASKER_SLOT], Probe);
+    if Pos('#' + IntToStr(OnAcc[ASKER_SLOT]) + ' | ', Probe.Text) = 0 then
+      Violation('small / player-all / checkd i <the own address>', 'the own account is not found', Probe.Text);
+    { nor by the name of a host or a postcode }
+    Ask(V_PLAYER_ALL, 'geosearch', 'pl "dns:host-9"', Probe);
+    if Pos('dns: and zip: are for admins', Probe.Text) = 0 then
+      Violation('small / player-all / geosearch dns:', 'a player may ask by the name of a host', Probe.Text);
+    Ask(V_PLAYER_ALL, 'geosearch', 'ZIP:00-109', Probe);
+    if Pos('dns: and zip: are for admins', Probe.Text) = 0 then
+      Violation('small / player-all / geosearch zip:', 'a player may ask by the postcode', Probe.Text);
+    Ask(V_PLAYER_ALL, 'geosearch', '', Probe);
+    if (Pos('isp:', Probe.Text) = 0) or (Pos('dns:', Probe.Text) > 0) or (Pos('zip:', Probe.Text) > 0) then
+      Violation('small / player-all / geosearch', 'the hint names what a player may not ask', Probe.Text);
+    UseIni(V_ADMIN, '');
+    Ask(V_ADMIN, 'checkd', 'i ' + Hidden, Probe);
+    if Pos('#3 | ', Probe.Text) = 0 then
+      Violation('small / admin / checkd i <address>', 'the account is not found', Probe.Text);
+    Ask(V_ADMIN, 'geosearch', 'zip:00-109', Probe);
+    if Pos('#3 | ', Probe.Text) = 0 then
+      Violation('small / admin / geosearch zip:', 'the account is not found', Probe.Text);
   finally Probe.Free; end;
   DbName := 'big';
   RunAll(3000);

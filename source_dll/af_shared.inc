@@ -62,10 +62,10 @@ const
 
   AFS_COLLECT = 64;     { profiles packed per hold of the lock }
   { Profiles pushed by one exchange; the rest stay marked and go with the next ones. The lock on
-    'seq' is held from the first profile to the COMMIT, and the other servers wait for it at most
-    30 seconds: hundreds of profiles at once (a database that was gone for an hour, a cleanup
-    that changed many) took longer than that over a remote link, and every other server's
-    exchange failed meanwhile. }
+    'seq' is held from the first profile to the COMMIT, and the other servers wait for it at most 30
+    seconds: hundreds of profiles at once (a database that was gone for an hour, a cleanup that
+    changed many) may take longer than that over a remote link, and every other server's exchange
+    would fail meanwhile. }
   AFS_PUSH = 200;
   AFS_APPLY = 16;       { profiles put into memory per hold of the lock }
   AFS_PAGE = 500;       { rows of the other servers per question }
@@ -106,14 +106,15 @@ type
 
 var
   SharedCS: TRTLCriticalSection;
-  { held through the whole of SharedWriteDisk, so one image of the numbers is collected and
-    written before the next one is: two writers (the exchange and the full write) each read the
-    marks of the file, collected and wrote in three steps, and the older image could land last.
-    It is always taken before ProfilesCritSec and SharedCS, never while either is held. }
+  { held through the whole of SharedWriteDisk, so one image of the numbers is collected and written
+    before the next one is: two writers (the exchange and the full write) would each read the marks
+    of the file, collect and write, and the older image could land last. It is always taken before
+    ProfilesCritSec and SharedCS, never while either is held. }
   SharedDiskCS: TRTLCriticalSection;
   SharedThread: TSharedThread = nil;
   SharedWake: PRTLEvent = nil;
   SharedStopping: Boolean = False;
+  SharedLeft: Boolean = False;        { SharedStop has given up on the thread }
   SharedMissed: Integer = 0;          { changes without the state before them; ProfilesCritSec }
   { the last collection stopped at AFS_PUSH profiles and more are marked; the exchange thread
     (or the start, before it runs) alone }
@@ -124,7 +125,7 @@ var
   SharedEver: Boolean = False;
   SharedFailures: Integer = 0;
   SharedLastError: string = '';
-  { AF-12: set when the newest change of the database is older than what this run has read (a
+  { set when the newest change of the database is older than what this run has read (a
     restored copy): the exchange stays paused until the next start, which reads it whole }
   SharedSeqBack: string = '';
   SharedRounds: Int64 = 0;
@@ -137,11 +138,11 @@ var
   SharedFileSize: Int64 = 0;
   SharedFileTime: Double = 0;
   SharedDiskAt: QWord = 0;
-  { 2.2.0: one more after every push that went into the database (the exchange thread alone): a
+  { one more after every push that went into the database (the exchange thread alone): a
     decision a website asked for before it is in af_db_verdicts (af_web.inc) }
   SharedPushNo: Int64 = 0;
 
-{ 2.2.0, af_web.inc: the tables of a website, a new run, and what a website wants done after an
+{ af_web.inc: the tables of a website, a new run, and what a website wants done after an
   exchange - each in its own try/except, so nothing of it ever stops the exchange }
 procedure WebPrepare(C: TMyConnection); forward;
 procedure WebStartRun; forward;
@@ -239,9 +240,9 @@ end;
 
 { ---------------- three versions of one profile, merged ---------------- }
 
-{ the entry of a list that holds Key. It is compared where it lies: a copy of every entry it
-  passed made the merge of an account with a few hundred names cost milliseconds, and the merges
-  run while the lock of the profiles is held }
+{ the entry of a list that holds Key. It is compared where it lies: a copy of every entry it passes
+  would make the merge of an account with a few hundred names cost milliseconds, and the merges run
+  while the lock of the profiles is held }
 function FindOther(const Arr: TBinaryOtherDataArray; const Key: string): Integer;
 var
   k, n: Integer;
@@ -362,7 +363,7 @@ begin
         T.Seconds := Remote[k].Seconds + Max(0, Cur[i].Seconds - Base[b].Seconds)
       else if Remote[k].Seconds > T.Seconds then
         T.Seconds := Remote[k].Seconds;
-      { every server that saw it (2.2.0; an older one keeps the bytes it has) }
+      { every server that saw it (one before 2.2.0 keeps the bytes it has) }
       T.Servers := T.Servers or Remote[k].Servers;
     end
     else if VisitAt(Base, T) >= 0 then
@@ -388,8 +389,8 @@ begin
     end;
     Result[j + 1] := T;
   end;
-  { VisitKeepCount = 0 is the most an account can hold, not "no limit" (see VisitLimit); 2.2.0:
-    the limit in effect of every server, nothing under the hard limit while the cutting is held }
+  { VisitKeepCount = 0 is the most an account can hold, not "no limit" (see VisitLimit): the limit
+    in effect of every server, nothing under the hard limit while the cutting is held }
   j := VisitLimit;
   if n > j then
   begin
@@ -436,10 +437,7 @@ begin
   R.OtherSteams := SharedMergeList(Cur.OtherSteams, Base.OtherSteams, Remote.OtherSteams);
   R.OtherHWIDs := SharedMergeList(Cur.OtherHWIDs, Base.OtherHWIDs, Remote.OtherHWIDs);
   R.OtherIPs := SharedMergeList(Cur.OtherIPs, Base.OtherIPs, Remote.OtherIPs);
-  R.Profile.OtherNamesCount := Length(R.OtherNames);
-  R.Profile.OtherSteamsCount := Length(R.OtherSteams);
-  R.Profile.OtherHWIDsCount := Length(R.OtherHWIDs);
-  R.Profile.OtherIPsCount := Length(R.OtherIPs);
+  CountOthers(R, R.Profile);
   R.Visits := SharedMergeVisits(Cur.Visits, Base.Visits, Remote.Visits);
   { what Steam says: the newer answer, or this server's when it changed here }
   if (Cur.Steam.Fetched > Remote.Steam.Fetched) or
@@ -447,10 +445,10 @@ begin
     R.Steam := Cur.Steam
   else
     R.Steam := Remote.Steam;
-  { 2.2.0: nothing is left of the account - no name, Steam account, computer, address or visit,
-    here or in the database (one emptied here: the demo recorder, a rollback of the script) - so
-    it is the empty account of the library, like a row afforget empties: the dates, the times and
-    the Steam data of the database did not come back into it (AF220-01) }
+  { nothing is left of the account - no name, Steam account, computer, address or visit, here or in
+    the database (one emptied here: the demo recorder, a rollback of the script) - so it is the
+    empty account of the library, like a row afforget empties: the dates, the times and the Steam
+    data of the database do not come back into it }
   if (Length(R.OtherNames) = 0) and (Length(R.OtherSteams) = 0) and (Length(R.OtherHWIDs) = 0) and
      (Length(R.OtherIPs) = 0) and (Length(R.Visits) = 0) then
     SharedUnpack('', R);
@@ -584,15 +582,14 @@ begin
         FS.WriteBuffer(W, SizeOf(W));
         FS.WriteBuffer(u, SizeOf(u));
         if u > 0 then FS.WriteBuffer(Undone[0], u * SizeOf(TPairVerdict));
-        { on the disk before the rename: a power cut right after it would otherwise leave the
-          new name on blocks that were never written, and the next start would refuse the file
-          and take the database as it is, without what waited here (AF-29: not on the disk, the
-          old file stays) }
+        { on the disk before the rename: a power cut right after it would otherwise leave the new
+          name on blocks that were never written, and the next start would refuse the file and take
+          the database as it is, without what waited here (not on the disk: the old file stays) }
         if not SyncFileHandle(FS.Handle) then
           raise EInOutError.Create('cannot put ' + Name + '.tmp on the disk');
       finally FS.Free; end;
-      { in one step: deleting the old one first left a moment without any, and a server killed
-        then took the database as it is at its next start, without what waited here }
+      { in one step: deleting the old one first would leave a moment without any, and a server
+        killed then takes the database as it is at its next start, without what waited here }
       if ReplaceFileAtomic(Name + '.tmp', Name) then
       begin
         SharedPendingOnDisk := (m > 0) or (u > 0);
@@ -732,8 +729,8 @@ begin
   MyPrepareTable(C, 'af_db_geo', AFS_GEO_COLS, AFS_GEO_KEYS);
   MyPrepareTable(C, 'af_db_meta', AFS_META_COLS, AFS_META_KEYS);
   C.Exec('INSERT IGNORE INTO af_db_meta (name, value) VALUES (''seq'', 0), (''next_profile'', 1)');
-  { 2.2.0: the layout of the accounts in af_db_profiles.data, for a website (2.1.1 never reads
-    this row) }
+  { the layout of the accounts in af_db_profiles.data, for a website (a server before 2.2.0 never
+    reads this row) }
   try
     C.Exec('INSERT IGNORE INTO af_db_meta (name, value) VALUES (''format'', ' + IntToStr(AF_DATA_FORMAT) + ')');
   except
@@ -770,10 +767,10 @@ end;
 
 { ---------------- into memory ---------------- }
 
-{ A place located by another server; the newer one stays. The caller holds GeoCritSec. Many at
-  once (Bulk: every address once, as the database has them) are only put in place, and the
-  caller builds the index again after the last one: one sorted insertion each made reading a
-  big database take seconds with the lock held. }
+{ A place located by another server; the newer one stays. The caller holds GeoCritSec. Many at once
+  (Bulk: every address once, as the database has them) are only put in place, and the caller builds
+  the index again after the last one: one sorted insertion each would make reading a big database
+  take seconds with the lock held. }
 procedure SharedTakeGeoLocked(const G: TGeoEntry; Bulk: Boolean);
 var
   k: Integer;
@@ -960,6 +957,18 @@ begin
   finally UnlockProfiles; end;
 end;
 
+{ an account another server emptied (/af_forget): the places only it had go with it }
+procedure SharedPlacesOf(const Old: TProfileData; Index: Integer);
+var
+  Addresses: TStringList;
+begin
+  Addresses := TStringList.Create;
+  try
+    OwnAddresses(Old, Index, Addresses);
+    ForgetPlaces(Addresses, False);
+  finally Addresses.Free; end;
+end;
+
 { the rows the other servers wrote. True when an account came in that this server did not know. }
 function SharedApplyRows(const Rows: TSharedRows): Boolean;
 var
@@ -1001,6 +1010,7 @@ begin
             SharedReindex(n, Old);
             SharedVersion[n] := Rows[i].Version;
             JournalMark(n);
+            if ProfileIsEmpty(n) then SharedPlacesOf(Old, n);
           end;
         end;
         Inc(i);
@@ -1193,12 +1203,12 @@ begin
   end;
 end;
 
-{ AF-12: the database has a newest change (DbSeq) older than what this run read already (Cursor):
-  a copy of it was put back. What the other servers write now gets numbers this run counts as
-  read, so the exchange pauses - nothing goes in or comes back, the changes of this server wait
-  (beside the file as well) - until every server is started again: a start sends what waits and
-  then reads the database whole. The admins in the game hear it through Admin_Warning. Raises, so
-  the exchange stops where it is. }
+{ The database has a newest change (DbSeq) older than what this run read already (Cursor): a copy of
+  it was put back. What the other servers write now gets numbers this run counts as read, so the
+  exchange pauses - nothing goes in or comes back, the changes of this server wait (beside the file
+  as well) - until every server is started again: a start sends what waits and then reads the
+  database whole. The admins in the game hear it through Admin_Warning. Raises, so the exchange
+  stops where it is. }
 procedure SharedSeqWentBack(DbSeq, Cursor: Int64);
 var
   Text: string;
@@ -1238,6 +1248,7 @@ var
   Seq, Version, Top, Since, LastSeq, Cursor: Int64;
   Data: AnsiString;
   SeqText, Sid, Where: string;
+  GeoGone: array of string;
   Pushed, Linked, Complete, First: Boolean;
 begin
   Result := False;
@@ -1247,14 +1258,19 @@ begin
     Why := SharedSeqBack;
     Cursor := SharedPullSeq;
   finally LeaveCriticalSection(SharedCS); end;
-  { AF-12: paused - what waits stays in the queue (and beside the file) }
+  { paused - what waits stays in the queue (and beside the file) }
   if Why <> '' then
   begin
     SharedFailed(Why);
     Exit;
   end;
   SharedCollect(Items, Verd, Geo);
-  Pushed := (Length(Items) > 0) or (Length(Verd) > 0) or (Length(Geo) > 0);
+  EnterCriticalSection(GeoCritSec);
+  try
+    SetLength(GeoGone, SharedGeoGone.Count);
+    for i := 0 to High(GeoGone) do GeoGone[i] := SharedGeoGone[i];
+  finally LeaveCriticalSection(GeoCritSec); end;
+  Pushed := (Length(Items) > 0) or (Length(Verd) > 0) or (Length(Geo) > 0) or (Length(GeoGone) > 0);
   if not Pushed and not Pull then Exit(True);
   C := nil;
   Answers := nil;
@@ -1266,15 +1282,15 @@ begin
   try
     C := NewMysqlConnection;
     C.IOTimeoutMs := 30000;
-    C.Connect;
+    ConnectMysql(C);
     if Pushed then
     begin
       C.Exec('START TRANSACTION');
       try
         { the writers take turns here, and the number of this change is the next one }
         Seq := SharedMeta(C, 'seq', True) + 1;
-        { AF-12: not at the start, whose number of what was read comes from beside the file and
-          which reads the database whole right after }
+        { not at the start, whose number of what was read comes from beside the file and which reads
+          the database whole right after }
         if (Pull or SharedStopping) and (Seq - 1 < Cursor) then SharedSeqWentBack(Seq - 1, Cursor);
         SeqText := MyInt(Seq);
         SetLength(Answers, Length(Items));
@@ -1379,7 +1395,8 @@ begin
           end;
           B.Flush;
         finally B.Free; end;
-        { the places this server located }
+        { the places of addresses nobody has any more, and those this server located }
+        for i := 0 to High(GeoGone) do C.Exec('DELETE FROM af_db_geo WHERE address = ' + MyStrMax(GeoGone[i], 46));
         B := TMyBatch.Create(C, AFS_GEO_HEAD, AFS_GEO_TAIL);
         try
           for i := 0 to High(Geo) do
@@ -1406,6 +1423,10 @@ begin
 
   { in the database now: memory takes its state }
   if Pushed then Inc(SharedPushNo);
+  EnterCriticalSection(GeoCritSec);
+  try
+    for i := 0 to High(GeoGone) do SharedGeoGone.Delete(0);
+  finally LeaveCriticalSection(GeoCritSec); end;
   if SharedApplyAnswers(Items, Answers) then Linked := True;
   if LaterN > 0 then
   begin
@@ -1511,11 +1532,11 @@ begin
         if Length(PulledG) > 64 then RebuildGeoIndex;
       finally LeaveCriticalSection(GeoCritSec); end;
     end;
-    { 2.2.0: what a website wants, after the exchange and never in its way (af_web.inc) }
+    { what a website wants, after the exchange and never in its way (af_web.inc) }
     if Complete and not SharedStopping then WebRound(C);
   end;
-  { 2.2.0: the exchanges of the stop have no round of the website: what this one sent of a
-    website's requests is answered now (af_web.inc, AF220-06) }
+  { the exchanges of the stop have no round of the website: what this one sent of a website's
+    requests is answered now (af_web.inc) }
   if Pushed and (SharedStopping or not Pull) then WebLastAnswers(C);
   DropMysqlConnection(C);
 
@@ -1843,10 +1864,10 @@ begin
       Exit;
     end;
   end;
-  { The accounts are put in their places before the lock is taken, and memory gets the new list
-    in one step. The old list used to be thrown away first: a new one that could not be had (the
-    memory of a 32-bit server) left the server without any. A number that no row has is an
-    empty account here. }
+  { The accounts are put in their places before the lock is taken, and memory gets the new list in
+    one step. With the old one thrown away first, a new one that cannot be had (the memory of a
+    32-bit server) would leave the server without any. A number that no row has is an empty account
+    here. }
   try
     SetLength(NewList, MaxId + 100);
   except
@@ -2007,7 +2028,7 @@ begin
         it gave up after 30 seconds, whatever the database said it would wait. This is the
         thread that reads the database, never the game; the end of the server cuts it. }
       C.IOTimeoutMs := 610000;
-      C.Connect;
+      ConnectMysql(C);
       C.Exec('SET SESSION innodb_lock_wait_timeout = 600');
       SharedPrepare(C);
       if SharedMeta(C, 'joined_' + IntToStr(Settings.MysqlServerId), False) < 0 then
@@ -2033,7 +2054,7 @@ begin
           if not SharedRound(False, Why) then raise Exception.Create(Why);
         until not SharedPushMore;
         C := NewMysqlConnection;
-        C.Connect;
+        ConnectMysql(C);
       end
       else
         Note := 'nothing beside the file says which account here is which in the database, so the ' +
@@ -2090,7 +2111,10 @@ begin
   end;
 end;
 
-{ the end: the last exchange (a few seconds at most), and the numbers beside the file }
+{ The end: the last exchange (a few seconds at most), and the numbers beside the file. Cleanup
+  calls it twice. A thread that hangs (a disk or a name server that does not answer) is left
+  running: it may hold the locks of the file beside the database, so nothing here waits for them,
+  and what it still uses stays. }
 procedure SharedStop;
 var
   Deadline: QWord;
@@ -2098,21 +2122,30 @@ begin
   if SharedThread <> nil then
   begin
     SharedStopping := True;
-    if SharedWake <> nil then RTLEventSetEvent(SharedWake);
-    { ThreadGone: a thread Windows already ended at the exit of the process never says it has
-      finished, and waiting for it would take the whole time for nothing }
-    Deadline := GetTickCount64 + 5000;
-    while not ThreadGone(SharedThread) and (GetTickCount64 < Deadline) do Sleep(10);
-    { The database does not answer in time: its connections are cut, and cut again while the
-      thread ends - one cut once left the last exchange free to open a new connection and wait
-      out its whole time limit (30 seconds) with the server stopping. }
-    Deadline := GetTickCount64 + 5000;
-    while not ThreadGone(SharedThread) and (GetTickCount64 < Deadline) do
+    if not SharedLeft then
     begin
-      AbortMysqlConnections;
-      Sleep(20);
+      if SharedWake <> nil then RTLEventSetEvent(SharedWake);
+      { ThreadGone: a thread Windows already ended at the exit of the process never says it has
+        finished, and waiting for it would take the whole time for nothing }
+      Deadline := GetTickCount64 + 5000;
+      while not ThreadGone(SharedThread) and (GetTickCount64 < Deadline) do Sleep(10);
+      { The database does not answer in time: its connections are cut, and cut again while the
+        thread ends - one cut alone would leave the last exchange free to open a new connection and
+        wait out its whole time limit (30 seconds) with the server stopping. }
+      Deadline := GetTickCount64 + 5000;
+      while not ThreadGone(SharedThread) and (GetTickCount64 < Deadline) do
+      begin
+        AbortMysqlConnections;
+        Sleep(20);
+      end;
     end;
-    SharedThread.WaitFor;
+    if not ThreadEnded(SharedThread, 0) then
+    begin
+      if not SharedLeft then
+        LogEvent('the exchange with the shared database did not stop in time and was left running');
+      SharedLeft := True;
+      Exit;
+    end;
     FreeAndNil(SharedThread);
   end;
   if SharedOn then
@@ -2164,7 +2197,7 @@ end;
 
 function Get_Mysql_Status(): PChar; cdecl;
 var
-  Mode, Err: string;
+  Err: string;
 begin
   if Settings.MysqlEngine = ENGINE_BIN then
     TempStringResult := 'off (Engine = local)'
@@ -2175,11 +2208,10 @@ begin
       Settings.MysqlPort, Settings.MysqlDatabase, Settings.MysqlServerId]) + SharedStatus
   else
   begin
-    Mode := 'a copy for websites, read back at start when the file is missing or older';
     EnterCriticalSection(MirrorCS);
     try
-      TempStringResult := Format('%s, %s:%d/%s', [Mode, Settings.MysqlHost, Settings.MysqlPort,
-        Settings.MysqlDatabase]);
+      TempStringResult := Format('a copy for websites, read back at start when the file is missing or older, %s:%d/%s',
+        [Settings.MysqlHost, Settings.MysqlPort, Settings.MysqlDatabase]);
       if MirrorServer <> '' then TempStringResult := TempStringResult + ' (' + MirrorServer + ')';
       if MirrorRuns > 0 then
         TempStringResult := TempStringResult + Format(', %d copies, the last one %s: %d rows in %.1f s',

@@ -4,8 +4,8 @@
 
 { ---------------- the tables of a finished search ---------------- }
 
-{ the rows of one page; settings that were never read have no number there, and a division by
-  it ended the drawing with an exception }
+{ the rows of one page; settings that were never read have no number there, and a division by it
+  would end the drawing with an exception }
 function PerPage: Integer;
 begin
   Result := Settings.ResultsPerPage;
@@ -238,7 +238,7 @@ begin
   end;
 end;
 
-{ a cell cut to its column shows that it was cut: "LongPlayerNameNumber103" read as another
+{ a cell cut to its column shows that it was cut: "LongPlayerNameNumber103" would read as another
   name than the one it was cut from }
 function CutCell(const S: string; W: Integer): string;
 begin
@@ -463,9 +463,8 @@ begin
           Say(Slot, CLR_MAIN, Pad('#', 3, 1) + ' | ' + Pad(KindName(R^.Kind), VW, 0) + ' | ' +
               Pad('Logins', 6, 1) + ' | ' + Pad('Time', 9, 1) + ' | ' +
               Pad('First', 10, 0) + ' | ' + Pad('Last', 10, 0));
-          { an address, a Steam account or a computer stays with the admins and its owner here
-            too, with or without places; a player with the whole reach used to see those of
-            everybody else in full }
+          { an address, a Steam account or a computer stays with the admins and its owner here too,
+            with or without places, also for a player with the whole reach }
           for i := First to Last do
           begin
             A := SecretFor(Slot, R^.Results[i].ProfileIndex, R^.Kind, R^.Results[i].DataString);
@@ -488,8 +487,7 @@ begin
         for i := First to Last do
         begin
           if R^.Results[i].MatchType > 0 then Color := CLR_WARN else Color := CLR_DATA;
-          if R^.Results[i].MatchType = KIND_GEO_MATCH then A := 'PLACE'
-          else A := KindName(R^.Results[i].MatchType);
+          A := KindName(R^.Results[i].MatchType);
           Say(Slot, Color, Pad(IntToStr(i + 1), RowW, 1) + ' | ' +
               Pad('#' + IntToStr(R^.Results[i].ProfileIndex), 7, 1) + ' | ' +
               Pad(R^.Results[i].ActiveName, NW, 0) + ' | ' + Pad(A, 12, 0) + ' | ' +
@@ -554,9 +552,9 @@ begin
         end
         else if (R^.TaskType = TASK_UNIQUE_VISITS) and (R^.Kind = 2) then
         begin
-          { /lastvisitors: one row per account, its last visit first. The columns alone are
-            100 letters wide, so what the visits were (the flags) goes on the line of the place
-            below each row: as a last column it ran past the width of every other table. }
+          { /lastvisitors: one row per account, its last visit first. The columns alone are 100
+            letters wide, so what the visits were (the flags) goes on the line of the place below
+            each row: as a last column it would run past the width of every other table. }
           AW := ColWidth(Snap, 1, 'Address', 39);
           Say(Slot, CLR_MAIN, Pad('#', RowW, 1) + ' | ' + Pad(When, 16, 0) + ' | ' +
               Pad('Visits', 6, 1) + ' | ' + Pad('Time', 8, 1) + ' | ' + Pad('Account', 7, 1) + ' | ' +
@@ -582,11 +580,10 @@ begin
         end
         else
         begin
-          { One row per visit (/visits, /lastvisits) or per address (/uniquevisits), the place
-            and the flags on the line below it: as a last column the flags ran past the width of
+          { One row per visit (/visits, /lastvisits) or per address (/uniquevisits), the place and
+            the flags on the line below it: as a last column the flags would run past the width of
             the view. One row per country (/locations) has no line below, and keeps them.
-            "bycountry" means something only there: /visits bycountry used to put the address
-            of every visit, whole, under the title "Country". }
+            "bycountry" means something only there. }
           ByCountry := (R^.TaskType = TASK_UNIQUE_VISITS) and (R^.Kind = 1);
           if ByCountry then A := 'Country' else A := 'Address';
           AW := Length(A);
@@ -680,11 +677,10 @@ begin
 
     TASK_MULTI:
       begin
-        { One row per account: how many it is tied to, the score and the closest of them, and
-          what an admin said about that pair. The line below says what ties the account to all
-          of them and why the closest one looks like the same person: as columns of their own
-          the row was 124 letters wide, and "They share" - every tie of the account, next to
-          the closest - was cut to 16 letters ("computer+steam+a"). }
+        { One row per account: how many it is tied to, the score and the closest of them, and what
+          an admin said about that pair. The line below says what ties the account to all of them
+          and why the closest one looks like the same person: as columns of their own they would
+          make the row 124 letters wide. }
         VW := 7;
         for i := 0 to Total - 1 do
           VW := Max(VW, Length('#' + IntToStr(R^.Results[i].SubIndex) + ' ' + R^.Results[i].Location));
@@ -722,11 +718,10 @@ begin
           if Risk >= 5 then Color := CLR_ERROR
           else if Risk >= 3 then Color := CLR_WARN
           else Color := CLR_DATA;
-          { the addresses and the computers shared by several accounts: whole for an admin only
-            (a computer was shown in full to anybody the settings let ask) }
+          { the addresses and the computers shared by several accounts: whole for an admin only }
           if R^.Kind = 1 then B := SecretFor(Slot, -1, KIND_IP, R^.Results[i].DataString)
           else B := SecretFor(Slot, -1, KIND_HWID, R^.Results[i].DataString);
-          { the names, as many as fit (four long ones made the row 140 letters wide) }
+          { the names, as many as fit }
           Say(Slot, Color, Pad(IntToStr(i + 1), RowW, 1) + ' | ' +
               Pad(B, AW, 0) + ' | ' + Pad(CountText(Risk), 8, 1) + ' | ' +
               FitList(R^.Results[i].Location, VIEW_WIDTH - (RowW + AW + 17)));
@@ -735,8 +730,7 @@ begin
 
     TASK_STATUSA:
       begin
-        { the accounts tied to one account (/af_next after /statusa): the row used to say only
-          the name, without the number of the account or what ties it }
+        { the accounts tied to one account (/af_next after /statusa) }
         Say(Slot, CLR_MAIN, Pad('#', RowW, 1) + ' | ' + Pad('Account', 7, 1) + ' | ' +
             Pad('Name', NW, 0) + ' | Tied by');
         for i := First to Last do

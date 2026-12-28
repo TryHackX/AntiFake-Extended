@@ -1,9 +1,8 @@
 { ---------------------------------------------------------------------------------------
   AntiFake Extended - every command, from the word the player typed to the answer.
 
-  The script used to parse the words, check who may ask what, hold the flood limits and
-  build the answer. All of it is here now: the script hands over the slot, the command and
-  its arguments, and takes back finished lines.
+  The script hands over the slot, the command and its arguments, and takes back finished lines: the
+  words are parsed, the rights are checked, the flood limits are held and the answer is built here.
   --------------------------------------------------------------------------------------- }
 
 const
@@ -37,7 +36,7 @@ const
          ' visitsof whofrom locate locateall showlocate geosearch steam mysteam steamstatus' +
          ' multi multiaccounts multiset setmulti storage afstorage antifake af_help afhelp' +
          ' af_next afnext af_prev afprev af_page afpage lastvisits lastvisitors' +
-         ' af_days afdays af_balance afbalance af_pair afpair ';
+         ' af_days afdays af_balance afbalance af_pair afpair af_forget afforget ';
 begin
   Result := Pos(' ' + Cmd + ' ', List) > 0;
 end;
@@ -53,6 +52,7 @@ begin
   else if Cmd = 'afdays' then Result := 'af_days'
   else if Cmd = 'afbalance' then Result := 'af_balance'
   else if Cmd = 'afpair' then Result := 'af_pair'
+  else if Cmd = 'afforget' then Result := 'af_forget'
   else Result := Cmd;
 end;
 
@@ -84,7 +84,7 @@ const
   WHO_ARG = '<name/#id>';
   KIND_ARG = '<n|s|h|i>';
   SORT_ARG = '[sort]';
-  COMMAND_HELP: array[0..36] of TCommandHelp = (
+  COMMAND_HELP: array[0..37] of TCommandHelp = (
     (Names: 'visits'; Args: '[name/#id] [range]'; OwnArgs: RANGE_ARG;
       What: 'the visits kept: when, how long, from where'; OwnWhat: 'your visits: when, how long, from where'),
     (Names: 'uniquevisits uvisits'; Args: '[name/#id] [range]'; OwnArgs: RANGE_ARG;
@@ -140,6 +140,8 @@ const
       OwnWhat: ''),
     (Names: 'storage afstorage'; Args: '[save|backups|restore <name>|retention|preview visits|mirror]'; OwnArgs: '';
       What: 'the database and its copies'; OwnWhat: ''),
+    (Names: 'af_forget'; Args: '<#id> [code]'; OwnArgs: '';
+      What: 'remove an account for good; alone it shows the account and the code'; OwnWhat: ''),
     (Names: 'steamstatus'; Args: '[freshness]'; OwnArgs: '';
       What: 'how the asking of Steam goes; freshness: how old the data is'; OwnWhat: ''),
     (Names: 'help antifake'; Args: '[command]'; OwnArgs: '[command]'; What: 'the commands, or one of them explained';
@@ -165,8 +167,8 @@ begin
   Result := StrToIntDef(T, -1);
 end;
 
-{ These run on the command workers, never on the game thread, so they wait for the lock: giving
-  up after a moment used to answer "" or "no account" while a full write held it. }
+{ These run on the command workers, never on the game thread, so they wait for the lock: giving up
+  after a moment would answer "" or "no account" while a full write holds it. }
 function GetProfileActiveNameSafe(Index: Integer): string;
 begin
   LockProfiles;
@@ -244,10 +246,10 @@ begin
   finally LeaveCriticalSection(Contexts[Slot].Lock); end;
 end;
 
-{ How long drawing a table may wait for a lock. The tables are drawn on the workers, which
-  wait: a full write or an exchange holds a lock for moments, and giving up after 5 or 20 ms
-  printed "locating...", "-" or nothing in rows that had an answer. The game thread draws a table
-  itself only when no worker could be started, and never waits. }
+{ How long drawing a table may wait for a lock. The tables are drawn on the workers, which wait: a
+  full write or an exchange holds a lock for moments, and giving up after a few ms would print
+  "locating...", "-" or nothing in rows that have an answer. The game thread draws a table itself
+  only when no worker could be started, and never waits. }
 function DrawWait(Millis: Integer): Integer;
 begin
   if GetCurrentThreadId = GameThread then Result := 5 else Result := Millis;
@@ -339,25 +341,12 @@ end;
 { an address as a viewer may see it: whole for an admin and for the viewer's own account,
   otherwise only its first two numbers }
 function AddressFor(Slot, Owner: Integer; const IP: string): string;
-var
-  i, Dots: Integer;
 begin
   Result := IP;
   if (Slot < 0) or (Slot > MAX_SLOTS) then Exit;
   if ViewerAdmin[Slot] then Exit;
   if (Owner >= 0) and (Owner = OnlineProfileOf(Slot)) then Exit;
-  Dots := 0;
-  for i := 1 to Length(IP) do
-    if IP[i] = '.' then
-    begin
-      Inc(Dots);
-      if Dots = 2 then
-      begin
-        Result := Copy(IP, 1, i) + '*.*';
-        Exit;
-      end;
-    end;
-  Result := '*';
+  Result := MaskedAddress(IP);
 end;
 
 { A Steam account or a computer as a viewer may see it: whole for an admin and for the viewer's
@@ -434,7 +423,7 @@ begin
       if Bans <> '' then Bans := Bans + ', ';
       Bans := Bans + 'community';
     end;
-    { AF-22: "no bans" only when Steam said so }
+    { "no bans" only when Steam said so }
     if (Bans = '') and ((Profiles[Index].Steam.Filler and STEAM_BANS_UNSURE) <> 0) then
       Result := Result + ', bans not known yet'
     else if Bans = '' then Result := Result + ', no bans'
@@ -498,7 +487,7 @@ begin
   { the players get it without addresses and places (the simple list of RenderPage) }
   else if Cmd = 'lastvisitors' then Result := Settings.CmdLastVisitors
   else if (Cmd = 'visitstats') or (Cmd = 'visitmetrics') then Result := Settings.CmdVisitStats
-  { 2.3.0: about the player's own account only (af_pair is for admins: 0) }
+  { about the player's own account only (af_pair is for admins: 0) }
   else if Cmd = 'af_days' then Result := Settings.CmdVisits
   else if Cmd = 'af_balance' then Result := Settings.CmdStatus
   else if (Cmd = 'visitsof') or (Cmd = 'whofrom') then Result := Settings.CmdVisitsOf
@@ -613,6 +602,29 @@ begin
   else Result := -1;
 end;
 
+{ whether a search by place asks for something only an admin is shown: the name of a host often
+  holds the address, and the postcode is in no answer of a player. The words as TASK_GEOSEARCH
+  takes them. }
+function AsksHiddenPlace(const Phrase: string): Boolean;
+var
+  W: TStringList;
+  k: Integer;
+  Key: string;
+begin
+  Result := False;
+  W := TStringList.Create;
+  try
+    W.Delimiter := ' ';
+    W.StrictDelimiter := False;
+    W.DelimitedText := Phrase;
+    for k := 0 to W.Count - 1 do
+    begin
+      Key := Trim(LowerCase(Copy(W[k], 1, Pos(':', W[k]) - 1)));
+      if (Key = 'dns') or (Key = 'host') or (Key = 'reverse') or (Key = 'zip') then Exit(True);
+    end;
+  finally W.Free; end;
+end;
+
 const
   SORT_WORDS = 'id, count, time, latest, first';
 
@@ -679,9 +691,9 @@ begin
   if q > 0 then Result := Copy(Result, 1, q - 1);
 end;
 
-{ Does the text name a player: any word of it that is not a range or a filter of the visits.
-  Only the first word used to be looked at, so "!visits 7d Kowal" showed a player whose reach
-  is "self" the visits of Kowal. }
+{ Does the text name a player: any word of it that is not a range or a filter of the visits. Every
+  word counts: "!visits 7d Kowal" must not show a player whose reach is "self" the visits of
+  Kowal. }
 function NamesTarget(const Params: string): Boolean;
 var
   W: TStringList;
@@ -715,9 +727,9 @@ const
   LIST_BY_STEAM = 9;
   LIST_SORT_WORDS = 'id, name, time, logins, last, first, names, ips, pcs, steam';
 
-{ one word of /listprofiles: what it sorts by (LIST_BY_*), -1 for none. The words of before
-  stay (count was the logins, latest the last visit), and so does their sign: a + behind a word
-  sorts up and a - down (Dir 1 and 2; 0 = not said). }
+{ one word of /listprofiles: what it sorts by (LIST_BY_*), -1 for none. The older words stay (count
+  = the logins, latest = the last visit), and so does their sign: a + behind a word sorts up and a -
+  down (Dir 1 and 2; 0 = not said). }
 function ParseListKey(const S: string; out Dir: Integer): Integer;
 var
   T: string;
@@ -749,10 +761,10 @@ begin
   else Result := -1;
 end;
 
-{ The words of /listprofiles (and !listprofiles): what the list is sorted by and which way.
-  Nothing is by number, lowest first, as it always was; a sort without a direction goes down -
-  the biggest, the newest, the end of the alphabet first; asc or desc alone keep the number. A
-  word it does not know, or two sorts, is False and Why says so. }
+{ The words of /listprofiles (and !listprofiles): what the list is sorted by and which way. Nothing
+  is by number, lowest first; a sort without a direction goes down - the biggest, the newest, the
+  end of the alphabet first; asc or desc alone keep the number. A word it does not know, or two
+  sorts, is False and Why says so. }
 function ParseListSort(const Params: string; out Key: Integer; out Desc: Boolean;
   out Why: string): Boolean;
 var
@@ -824,14 +836,10 @@ begin
   else Result := Result + ', lowest first';
 end;
 
-{ the account whose current name is exactly this, or the best substring match. The old
-  version walked the list backwards and took the first thing it found, so two similar
-  nicknames gave an answer that depended on the order in the file. }
-{ The account a name means: the closest name (NameRank); between two of the same kind a player
-  on the server first, then the shorter name, then the one that played last. On a worker: it
-  waits for the lock, and takes it for a few thousand accounts at a time - the whole list under
-  one hold kept every join waiting, and a hold it could not get within 50 ms answered "no account
-  found" for a name that was there. }
+{ The account a name means: the closest name (NameRank); between two of the same kind a player on
+  the server first, then the shorter name, then the one that played last. On a worker: it waits for
+  the lock, and takes it for a few thousand accounts at a time: the whole list under one hold would
+  keep every join waiting. }
 function FindProfileByNameExact(const Name: string): Integer;
 const
   PER_HOLD = 4096;
@@ -897,10 +905,10 @@ begin
 end;
 
 const
-  { What the forms put where the player's words were (ExpandTargetForm): the account of a slot
-    (#), a row of the last list (@) or a position of the ZitroStats ranking (^). The sign in
-    front of them cannot be typed, so a name that looks like one of them ("#1", "@2", "^3") is
-    never taken for one - "@2" typed by a player used to be row 2 of the last list. }
+  { What the forms put where the player's words were (ExpandTargetForm): the account of a slot (#),
+    a row of the last list (@) or a position of the ZitroStats ranking (^). The sign in front of
+    them cannot be typed, so a name that looks like one of them ("#1", "@2", "^3") is never taken
+    for one. }
   FORM_MARK = #1;
 
 { what the asker typed, for a message: the sign of the forms left out }
@@ -913,9 +921,8 @@ begin
     if Result[k] = FORM_MARK then Delete(Result, k, 1);
 end;
 
-{ "#12" as it was typed, or as a form put it in (FORM_MARK): True, with the number in Acc and
-  Typed saying which of the two. A # with anything but digits behind it is a name ("#Kowal"):
-  it used to be read as a number, and such a player could not be named at all. }
+{ "#12" as it was typed, or as a form put it in (FORM_MARK): True, with the number in Acc and Typed
+  saying which of the two. A # with anything but digits behind it is a name ("#Kowal"). }
 function IsAccountForm(const S: string; out Acc: Integer; out Typed: Boolean): Boolean;
 var
   T: string;
@@ -949,11 +956,11 @@ begin
 end;
 
 { The account a text names, for the one on Slot who asked (-1: nobody hears anything). "#12" is
-  account 12, as it always was; a name in double quotes is always a name; anything else is the
-  closest name (FindProfileByNameExact). When an account is named "#12" as well, account 12 is
-  still taken, and the one who asked hears which one it was and how to get the other; when
-  there is no account 12, the account of that name is taken. A form (a slot, a row, a position)
-  says exactly which account it means. -1 when nothing matches. On a worker. }
+  account 12; a name in double quotes is always a name; anything else is the closest name
+  (FindProfileByNameExact). When an account is named "#12" as well, account 12 is still taken, and
+  the one who asked hears which one it was and how to get the other; when there is no account 12,
+  the account of that name is taken. A form (a slot, a row, a position) says exactly which account
+  it means. -1 when nothing matches. On a worker. }
 function ResolveProfileFor(Slot: Integer; const S: string): Integer;
 var
   T, Name: string;

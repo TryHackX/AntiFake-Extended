@@ -15,9 +15,24 @@ program aftest;
 {$mode objfpc}{$H+}
 
 uses
-  Windows, SysUtils, Classes, Math, dynlibs;
+  Windows, SysUtils, Classes, Math, sockets, dynlibs;
 
 type
+  { a database server that knows no password yet: every login has to take the full path of
+    caching_sha2_password, and none gets in }
+  TFakeDb = class(TThread)
+  private
+    FListen: LongInt;
+    procedure Serve(S: LongInt);
+  protected
+    procedure Execute; override;
+  public
+    Port: LongInt;
+    Logins, Asked, Sent: LongInt;   { how many came, asked for its key, sent the password encrypted }
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
   TThreadEntry32 = record
     dwSize, cntUsage, th32ThreadID, th32OwnerProcessID: DWORD;
     tpBasePri, tpDeltaPri: LongInt;
@@ -77,6 +92,78 @@ begin
     WriteLn('[FAIL] ', Name);
     Inc(Failures);
   end;
+end;
+
+constructor TFakeDb.Create;
+var
+  A: TInetSockAddr;
+  Len: TSockLen;
+begin
+  FListen := fpSocket(AF_INET, SOCK_STREAM, 0);
+  FillChar(A, SizeOf(A), 0);
+  A.sin_family := AF_INET;
+  A.sin_addr := StrToNetAddr('127.0.0.1');
+  fpBind(FListen, @A, SizeOf(A));
+  fpListen(FListen, 5);
+  Len := SizeOf(A);
+  fpGetSockName(FListen, @A, @Len);
+  Port := NToHs(A.sin_port);
+  inherited Create(False);
+end;
+
+destructor TFakeDb.Destroy;
+begin
+  Terminate;
+  CloseSocket(FListen);
+  inherited Destroy;
+end;
+
+procedure TFakeDb.Execute;
+var
+  S: LongInt;
+begin
+  while not Terminated do
+  begin
+    S := fpAccept(FListen, nil, nil);
+    if S < 0 then Exit;
+    Serve(S);
+    CloseSocket(S);
+  end;
+end;
+
+procedure TFakeDb.Serve(S: LongInt);
+
+  procedure Say(Seq: LongInt; const Text: AnsiString);
+  var P: AnsiString;
+  begin
+    P := Chr(Length(Text)) + #0#0 + Chr(Seq) + Text;
+    fpSend(S, @P[1], Length(P), 0);
+  end;
+
+  function Hear: AnsiString;
+  var Buf: array[0..1023] of AnsiChar; n: LongInt;
+  begin
+    Result := '';
+    repeat
+      n := fpRecv(S, @Buf[0], SizeOf(Buf), 0);
+      if n <= 0 then Exit;
+      SetLength(Result, Length(Result) + n);
+      Move(Buf[0], Result[Length(Result) - n + 1], n);
+    until (Length(Result) >= 4) and (Length(Result) >= 4 + Ord(Result[1]) + Ord(Result[2]) shl 8);
+    Delete(Result, 1, 4);
+  end;
+
+var
+  Answer: AnsiString;
+begin
+  Say(0, #10'8.4.0-test'#0 + #1#0#0#0 + 'abcdefgh'#0 + #$09#$A2 + #255 + #2#0 + #$08#0 + #21 + StringOfChar(#0, 10) +
+    'ijklmnopqrst'#0 + 'caching_sha2_password'#0);
+  Hear;
+  Say(2, #1#4);
+  Inc(Logins);
+  Answer := Hear;
+  if Answer = #2 then Inc(Asked)
+  else if Length(Answer) = 64 then Inc(Sent);
 end;
 
 function ThreadCount: LongInt;
@@ -189,6 +276,8 @@ var
   TiedA, TiedB, TiedC, StrongA, StrongB, StrongC, SignsA, SignsB, HomeA, HomeB: LongInt;
   Letters: Boolean;
   RSchoolA, RSchoolB: LongInt;
+  FgDb, FgOld, FgBad, FgNew, FgCode: AnsiString;
+  Db: TFakeDb;
 
   { settings.ini for one test: the given lines, and nothing else }
   procedure UseIni(const Text: array of AnsiString);
@@ -374,6 +463,69 @@ var
     Result := Pos(Text, Buf) > 0;
   end;
 
+  function FileText(const Path: AnsiString): AnsiString;
+  var F: TFileStream;
+  begin
+    Result := '';
+    if not FileExists(Path) then Exit;
+    F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+    try
+      SetLength(Result, F.Size);
+      if Length(Result) > 0 then F.ReadBuffer(Result[1], Length(Result));
+    finally F.Free; end;
+  end;
+
+  { a place for every address, written into a file of the library before the ones it has }
+  procedure AddPlaces(const Path: AnsiString; const IPs: array of AnsiString);
+  const
+    PROFILE_SIZE = 200;
+    ENTRY_SIZE = 109;
+    PLACE_SIZE = 515;
+  var
+    F: TFileStream;
+    Data, Place: AnsiString;
+    W: Word;
+    Count, P, i, k, n: LongInt;
+  begin
+    Data := FileText(Path);
+    Move(Data[9], Count, 4);
+    P := 13;
+    for i := 1 to Count do
+    begin
+      n := 0;
+      for k := 0 to 3 do begin Move(Data[P + 192 + k * 2], W, 2); Inc(n, W); end;
+      Inc(P, PROFILE_SIZE + n * ENTRY_SIZE);
+    end;
+    Move(Data[P], n, 4);
+    Inc(n, Length(IPs));
+    Move(n, Data[P], 4);
+    for k := High(IPs) downto 0 do
+    begin
+      Place := StringOfChar(#0, PLACE_SIZE);
+      Move(IPs[k][1], Place[1], Length(IPs[k]));
+      Insert(Place, Data, P + 4);
+    end;
+    F := TFileStream.Create(Path, fmCreate);
+    try
+      F.WriteBuffer(Data[1], Length(Data));
+    finally F.Free; end;
+  end;
+
+  { the notices of a slot until one has Last in it, at most 20 seconds }
+  function Heard(Slot: LongInt; const Last: AnsiString): AnsiString;
+  var T: LongInt; N, Mine: AnsiString;
+  begin
+    Result := '';
+    Mine := IntToStr(Slot) + '|';
+    T := 0;
+    repeat
+      N := StrPas(NoticeLine());
+      if Copy(N, 1, Length(Mine)) = Mine then Result := Result + N + #10;
+      if Pos(Last, N) > 0 then Exit;
+      if N = '' then begin Sleep(10); Inc(T); end;
+    until T >= 2000;
+  end;
+
   { waits at most 5 seconds for it }
   function LogGets(const Path, Text: AnsiString): Boolean;
   var T: LongInt;
@@ -478,13 +630,13 @@ const
   CmdPlain: array[0..5] of AnsiString = ('search', 'status', 'help', 'next', 'prev', 'page');
   Named: array[0..11] of AnsiString = ('af_search', 'afsearch', 'af_status', 'afstatus', 'af_help', 'afhelp',
     'af_next', 'afnext', 'af_prev', 'afprev', 'af_page', 'afpage');
-  EVERY_COMMAND: array[0..57] of AnsiString = ('af_search', 'afsearch', 'searchall', 'smartsearch', 'advancedsearch',
+  EVERY_COMMAND: array[0..59] of AnsiString = ('af_search', 'afsearch', 'searchall', 'smartsearch', 'advancedsearch',
     'privacy', 'privacyall', 'checkp', 'checkd', 'statusa', 'af_status', 'afstatus', 'mystatus', 'mynames', 'listprofiles',
     'listprofilesonline', 'listonline', 'online', 'showid', 'showprofileid', 'visits', 'uniquevisits', 'uvisits',
     'locations', 'visitstats', 'visitmetrics', 'visitsof', 'whofrom', 'locate', 'locateall', 'showlocate', 'geosearch',
     'steam', 'mysteam', 'steamstatus', 'multi', 'multiaccounts', 'multiset', 'setmulti', 'storage', 'afstorage',
     'antifake', 'af_help', 'afhelp', 'af_next', 'afnext', 'af_prev', 'afprev', 'af_page', 'afpage', 'lastvisits',
-    'lastvisitors', 'af_days', 'afdays', 'af_balance', 'afbalance', 'af_pair', 'afpair');
+    'lastvisitors', 'af_days', 'afdays', 'af_balance', 'afbalance', 'af_pair', 'afpair', 'af_forget', 'afforget');
   EVERY_FORM: array[0..8] of AnsiString = ('visitsp', 'uniquevisitsi', 'uvisitsid', 'statusaid', 'af_statusp', 'multii',
     'privacyid', 'privacyalli', 'checkpp');
   OWN_COMMANDS: array[0..5] of AnsiString = ('visits', 'uniquevisits', 'locations', 'steam', 'locate', 'af_status');
@@ -597,7 +749,7 @@ begin
   StartLoad(PChar(DbPath)); WaitLoad;
   Check('the database reads back', (not LoadFailed()) and (ProfileCount() = n + 2));
 
-  { AF-28: one byte short - the last section is cut, which used to pass unnoticed: refused }
+  { one byte short - the last section is cut: refused }
   Truncate(DbPath, SizeBefore - 1);
   StartLoad(PChar(DbPath)); WaitLoad;
   Check('a file one byte short is refused (its last section is cut short)', LoadFailed());
@@ -808,15 +960,15 @@ begin
   while (n < 500) and not TaskDone(1) do begin Sleep(20); Inc(n); end;
   SelectResult(1);
   Check('both visits are listed', ResultCount() = 2);
-  { AF-20: a visit begins when its first seconds were played (30 and 60 of them here), not
-    when they were written down }
+  { a visit begins when its first seconds were played (30 and 60 of them here), not when they were
+    written down }
   FirstDate := TNameOf(GetProcedureAddress(Lib, 'Get_Result_Item_FirstUsedDate'));
   { the library writes its numbers with a dot, whatever the language of the system }
   Check('a visit begins the seconds it was given before they were written down',
     Assigned(FirstDate) and
     (StrToFloatDef(StringReplace(StrPas(FirstDate(0)), '.', DefaultFormatSettings.DecimalSeparator, []), Now) < Now - 29 / 86400) and
     (StrToFloatDef(StringReplace(StrPas(FirstDate(1)), '.', DefaultFormatSettings.DecimalSeparator, []), Now) < Now - 29 / 86400));
-  { AF-32: sort:time shows the longer visit first (180 s from 8.8.8.8, then 30 s) }
+  { sort:time shows the longer visit first (180 s from 8.8.8.8, then 30 s) }
   ItemStr := TItemText(GetProcedureAddress(Lib, 'Get_Result_Item_String'));
   StartTask(1, 12 {TASK_VISITS}, 0, 5 {SORT_TIME_DOWN}, Keeper, 0, '', False, False, False, False, False);
   n := 0;
@@ -852,7 +1004,7 @@ begin
     if StrPas(ItemName(n)) = Polish then Ok := Similar(n) = 100;
   Check('a name with Polish letters matches the same name without them', Ok);
 
-  { AF-31: 50 near matches before the exact one do not keep it out of the 50 best }
+  { 50 near matches before the exact one do not keep it out of the 50 best }
   for n := 1 to 50 do
     LoginPlayer(PChar('Prototypx'), '', PChar('HW-PROTO-' + IntToStr(n)), PChar('7.1.1.' + IntToStr(n)), True);
   LoginPlayer(PChar('Prototype'), '', 'HW-PROTO-0', '7.1.2.1', True);
@@ -951,7 +1103,7 @@ begin
   Check('an account that is not there cannot be judged',
     not SetVerdict(One, 999999, 1, PChar('Dominik')));
   Check('and a pair cannot be judged against itself', not SetVerdict(One, One, 1, PChar('x')));
-  { AF-27: no new decision about an emptied account (its number goes to the next new player) }
+  { no new decision about an emptied account (its number goes to the next new player) }
   i := LoginPlayer('Emptied Now', '', 'HW-EMPTY-27', '27.2.7.27', True);
   Rollback(i, 'Emptied Now', 'HW-EMPTY-27', '27.2.7.27', 1 or 4 or 8);
   Check('a new decision about an emptied account is refused', not SetVerdict(One, i, 1, PChar('Dominik')));
@@ -1416,14 +1568,14 @@ begin
       end;
     Check('every line of the help of a player fits 100 letters', Ok);
     Check('the help ends with the version and its author',
-      (Lines.Count > 0) and (Pos('AntiFake Extended 2.4.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
+      (Lines.Count > 0) and (Pos('AntiFake Extended 2.5.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
   finally Lines.Free; end;
   Check('a player is shown the pages once, with !',
     (Occurs('!af_next', Said) = 1) and (Pos('/af_next', Said) = 0));
   Check('a player is not shown the forms of naming somebody else they cannot use',
     Pos('instead of p:', Said) = 0);
-  { 2.3.0: one command explained (a player: the own forms only, nothing of the admins), the own days and time, the limits,
-    the coverage of the visits, the Steam data, a pair }
+  { one command explained (a player: the own forms only, nothing of the admins), the own days and
+    time, the limits, the coverage of the visits, the Steam data, a pair }
   Said := Ask(21, 'af_help', 'visits', False);
   Check('2.3.0: !af_help visits explains it with its range', (Pos('!visits', Said) > 0) and (Pos('range = 7d', Said) > 0) and
     (Pos('Sure = how sure the place is', Said) > 0));
@@ -1509,7 +1661,7 @@ begin
   Check('the computer taken back is gone, and the account shows the one it has',
     (StrPas(ProfileHwid(i)) = 'HW-ROLL-1') and (ByHwid(PChar('HW-ROLL-2')) < 0));
 
-  { AF-17: after a correction the account moved to counts each value of the login once - a login
+  { after a correction the account moved to counts each value of the login once - a login
     without counting leaves the four active values to Count_Login_Rest, and only once }
   i := LoginPlayer('Cora', 'S-CORA-1', 'HW-CORA-1', '46.6.6.6', True);
   n := LoginPlayer('Cora', 'S-CORA-1', 'HW-CORA-1', '46.6.6.6', False);
@@ -1523,7 +1675,7 @@ begin
   AddTime(i, 60, 5);
   Check('the play time of a minute is added', StrToInt64Def(StrPas(PlayedOf(i)), -1) = Played + 60);
 
-  { AF-11: one sample adds the seconds to the account and writes the visit }
+  { one sample adds the seconds to the account and writes the visit }
   AddSample := TAddSample(GetProcedureAddress(Lib, 'Add_Time_Sample'));
   Played := StrToInt64Def(StrPas(PlayedOf(i)), -1);
   n := VisitCount(i);
@@ -1560,8 +1712,8 @@ begin
   Check('two accounts on one address are tied', Pos('|' + IntToStr(ShY) + ':2:', StrPas(MultiLinks(ShX, 50))) > 0);
   LoginPlayer('Share Z', '', 'HW-SH-Z', '61.62.63.64', True);
   Check('three are more than 2: the address says nothing any more', StrPas(MultiLinks(ShX, 50)) = '');
-  { AF-19: the limit counts accounts, not addresses - more addresses of one network on one of
-    two accounts still tie them }
+  { the limit counts accounts, not addresses - more addresses of one network on one of two accounts
+    still tie them }
   ShX := LoginPlayer('Share Net X', '', 'HW-SN-X', '62.63.64.1', True);
   ShY := LoginPlayer('Share Net Y', '', 'HW-SN-Y', '62.63.64.2', True);
   LoginPlayer('Share Net X', '', 'HW-SN-X', '62.63.64.3', True);
@@ -2088,7 +2240,8 @@ begin
     else Line := EVERY_FORM[n - High(EVERY_COMMAND) - 1];
     for i := 0 to 1 do
     begin
-      if (i = 0) and (Pos(' ' + Line + ' ', ' af_pair afpair multiset setmulti storage afstorage steamstatus ') > 0) then Continue;
+      if (i = 0) and (Pos(' ' + Line + ' ', ' af_pair afpair multiset setmulti storage afstorage steamstatus af_forget afforget ') > 0) then
+        Continue;
       if i = 0 then Said := AskAll(26, 'af_help', Line, False) else Said := AskAll(27, 'af_help', Line, True);
       if (Pos(Copy('!/', i + 1, 1) + Line + ' ', Said) <> 1) or (Pos(' | ', Said) = 0) or (Pos('see ', Said) > 0) or
          (Pos(' ' + Copy('/!', i + 1, 1), Said) > 0) or TooWide(Said, 100) then
@@ -2302,6 +2455,131 @@ begin
   DeleteFile(OldLog);
   DeleteFile(LogPath + 'antifake-foo.log');
   DeleteFile(LogPath + 'antifake-2001-1a.log');
+
+  { the key of a database: "localhost." leads to this machine, but the login takes it for another one }
+  Db := TFakeDb.Create;
+  UseIni(['Engine = mysql', 'MysqlHost = localhost.', 'MysqlPort = ' + IntToStr(Db.Port), 'MysqlUser = test', 'MysqlPassword = secret']);
+  StartLoad(PChar('nokey.dat')); WaitLoad;
+  Check('a database on another machine is not asked for its key', (Db.Logins = 1) and (Db.Asked = 0) and (Db.Sent = 0));
+  Line := StrPas(LoadNote());
+  Check('the start says in one line what to do (' + Line + ')', (Pos('copy its public_key.pem here and name the file in MysqlServerKey', Line) > 0) and
+    (Pos(' - this run works from the file alone', Line) > 0));
+  Said := StringReplace(AskAll(27, 'storage', '', True), #10, ' ', [rfReplaceAll]);
+  while Pos('  ', Said) > 0 do Said := StringReplace(Said, '  ', ' ', [rfReplaceAll]);
+  Check('and so does /storage', Pos('copy its public_key.pem here and name the file in MysqlServerKey', Said) > 0);
+  Check('/af_forget removes nobody in such a run, the database would bring them back',
+    Pos('would bring the account back', AskAll(27, 'af_forget', '#0', True)) > 0);
+  with TStringList.Create do
+  try
+    Add('-----BEGIN PUBLIC KEY-----');
+    Add('MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAN8TRFHYoB1e6P3i4EM4yb6yPDkmWJyJ');
+    Add('MtPRnTHmfPdl4XNCKqPEJD48S2uGKAb7JV45YBghAsEi31y3yr8JXmcCAwEAAQ==');
+    Add('-----END PUBLIC KEY-----');
+    SaveToFile('nokey.pem');
+  finally Free; end;
+  UseIni(['Engine = mysql', 'MysqlHost = localhost.', 'MysqlPort = ' + IntToStr(Db.Port), 'MysqlUser = test', 'MysqlPassword = secret',
+    'MysqlServerKey = nokey.pem']);
+  StartLoad(PChar('nokey.dat')); WaitLoad;
+  Check('with its key in settings.ini the password goes out encrypted with that', (Db.Logins = 2) and (Db.Asked = 0) and (Db.Sent = 1));
+  UseIni(['Engine = mysql', 'MysqlHost = 127.0.0.1', 'MysqlPort = ' + IntToStr(Db.Port), 'MysqlUser = test', 'MysqlPassword = secret']);
+  StartLoad(PChar('nokey.dat')); WaitLoad;
+  Check('a database on this machine is asked for its key', (Db.Logins = 3) and (Db.Asked = 1));
+  Db.Free;
+  UseIni([]);
+
+  { /af_forget: one account goes out of the file, its .bak, the journal and the copies, and nothing
+    of anybody else. The first copy is of another time: the account had another number there, and
+    its own was somebody else's. }
+  UseIni(['JournalSeconds = 5', 'BackupHours = 0']);
+  ForceDirectories('forget' + PathDelim + 'backup');
+  FgDb := 'forget' + PathDelim + 'antifake.dat';
+  for S in TStringArray.Create(FgDb, FgDb + '.bak', 'forget' + PathDelim + 'antifake.jrn', FgDb + '.replaced-20200103-000000') do
+    if FileExists(S) then DeleteFile(S);
+  FgOld := 'forget' + PathDelim + 'backup' + PathDelim + 'antifake-20200101-000000.dat';
+  FgBad := 'forget' + PathDelim + 'backup' + PathDelim + 'antifake-20200102-000000.dat';
+  StartLoad(PChar(FgDb)); WaitLoad;
+  LoginPlayer('Leaver', 'S-LEAVER', 'HW-LEAVER', '9.8.7.6', True);
+  LoginPlayer('Stayer', 'S-STAYER', 'HW-STAYER', '9.8.7.1', True);
+  LoginPlayer('Leaver', 'S-LEAVER', 'HW-LEAVER', '9.8.7.7', True);
+  SetVerdict(0, 1, 2, 'test');
+  StartSave(PChar(FgDb)); WaitSave;
+  AddPlaces(FgDb, ['9.8.7.6', '9.8.7.1', '9.8.7.7']);
+  RenameFile(FgDb, FgOld);
+  FileSetDate(FgOld, DateTimeToFileDate(EncodeDate(2020, 1, 1)));
+  StartLoad(PChar(FgDb)); WaitLoad;
+  Check('the test starts with an empty database', (not LoadFailed()) and (ProfileCount() = 0));
+  UseIni(['JournalSeconds = 5', 'BackupHours = 24', 'BackupKeep = 7']);
+  LoginPlayer('Stayer', 'S-STAYER', 'HW-STAYER', '9.8.7.1', True);
+  LoginPlayer('Leaver', 'S-LEAVER', 'HW-LEAVER', '9.8.7.6', True);
+  LoginPlayer('Leaver', 'S-LEAVER', 'HW-LEAVER', '9.8.7.1', True);
+  LoginPlayer('Third', 'S-THIRD', 'HW-THIRD', '9.8.7.3', True);
+  VisitNote(1, 'Leaver', 'HW-LEAVER', '9.8.7.8', 60);
+  VisitNote(2, 'Third', 'HW-THIRD', '9.8.7.3', 60);
+  SetVerdict(0, 1, 1, 'test');
+  SetVerdict(0, 2, 2, 'test');
+  StartSave(PChar(FgDb)); WaitSave;
+  AddPlaces(FgDb, ['9.8.7.6', '9.8.7.1', '9.8.7.8', '9.8.7.3']);
+  StartLoad(PChar(FgDb)); WaitLoad;
+  { a file that is no copy, and one set aside: they are named }
+  TFileStream.Create(FgBad, fmCreate).Free;
+  TFileStream.Create(FgDb + '.replaced-20200103-000000', fmCreate).Free;
+  StartSave(PChar(FgDb)); WaitSave;
+  Said := StrPas(BackupList());
+  FgNew := 'forget' + PathDelim + 'backup' + PathDelim + Copy(Said, Length(Said) - 27, 28);
+  Check('the files of the account hold it (' + FgNew + ')', (Pos('Leaver', FileText(FgOld)) > 0) and (Pos('Leaver', FileText(FgNew)) > 0) and
+    (Pos('Leaver', FileText(FgDb)) > 0) and (Pos('9.8.7.8', FileText(FgDb)) > 0));
+
+  Check('/af_forget is for admins', Pos('is for admins', AskAll(26, '!af_forget', '#1', False)) > 0);
+  Said := AskAll(27, 'af_forget', 'Leaver', True);
+  Check('/af_forget takes a number, not a name', Pos('Usage: /af_forget <#id> [code]', Said) > 0);
+  Check('and the log does not keep the name', LogGets(LogPath + 'antifake.log', 'test: /af_forget') and
+    not LogHas(LogPath + 'antifake.log', '/af_forget Leaver'));
+  Check('an account that is not there', Pos('There is no account #77', AskAll(27, 'af_forget', '77', True)) > 0);
+  Said := AskAll(27, 'af_forget', '#1', True);
+  Check('the first time it shows the account, a code and nothing of its addresses (' + Trim(Said) + ')', (Pos('#1 Leaver | Steam S-LEAVER', Said) > 0) and
+    (Pos('2 addresses, 1 visits, 1 decisions', Said) > 0) and (Pos('9.8.7', Said) = 0) and not TooWide(Said, 100));
+  FgCode := Trim(Copy(Said, Pos('/af_forget #1 ', Said) + 14, 5));
+  Said := AskAll(27, 'af_forget', '#1 ' + StringReplace(FgCode, FgCode[4], Chr(Ord('A') + Ord(FgCode[4] = 'A')), []), True);
+  Check('another code removes nothing', (Pos('not the code', Said) > 0) and (StrPas(ProfileName(1)) = 'Leaver'));
+  SetOnline(5, 1, 'Leaver', '9.8.7.6', 'HW-LEAVER', False);
+  Check('nor does anything while the player is here', (Pos('is playing here', AskAll(27, 'af_forget', '#1 ' + FgCode, True)) > 0) and
+    (StrPas(ProfileName(1)) = 'Leaver'));
+  ClearOnline(5);
+  Said := AskAll(27, 'af_forget', '#1 ' + FgCode, True);
+  Check('the code removes it (' + Trim(Said) + ')', Pos('Removing account #1', Said) > 0);
+  { nothing starts the full writes yet: a stop right now has to ask for one }
+  i := 0;
+  while (i < 500) and (StrPas(ProfileName(1)) <> '') do begin Sleep(10); Inc(i); end;
+  Sleep(50);
+  Check('a stop before the full write asks for it', not JournalFinal());
+  Check('one account at a time, and no copy is put back meanwhile', not RestoreBackup(PChar(ExtractFileName(FgOld))));
+  Said := Heard(27, 'Logs are not touched');
+  Check('who asked hears what is done (' + Trim(Said) + ')', Pos('Account #1 is removed from the database, its .bak, the journal and 2 copies.', Said) > 0);
+  Check('and which files still hold it, and until when', (Pos('Not from 1 copies (antifake-20200102-000000.dat ...): they hold it for up to 7 day(s).', Said) > 0) and
+    (Pos('Set aside, they hold it until you delete them: antifake.dat.replaced-20200103-000000.', Said) > 0) and not TooWide(Said, 114));
+  for S in TStringArray.Create(FgDb, FgDb + '.bak', 'forget' + PathDelim + 'antifake.jrn', FgOld, FgNew) do
+  begin
+    Line := FileText(S);
+    Check(S + ' holds nothing of the account', (Line <> '') and (Pos('Leaver', Line) = 0) and (Pos('LEAVER', Line) = 0) and
+      (Pos('9.8.7.6', Line) = 0) and (Pos('9.8.7.7', Line) = 0) and (Pos('9.8.7.8', Line) = 0));
+  end;
+  Check('and the copies hold the others: a head, an entry and a place, and a head, an entry and a visit',
+    (Occurs('9.8.7.1', FileText(FgOld)) = 3) and (Pos('Stayer', FileText(FgOld)) > 0) and
+    (Occurs('9.8.7.3', FileText(FgNew)) = 3) and (Pos('Third', FileText(FgNew)) > 0));
+  Check('a copy keeps its age', FileAge(FgOld) = DateTimeToFileDate(EncodeDate(2020, 1, 1)));
+  Check('nobody finds the account any more', (BySteam('S-LEAVER') < 0) and (ByHwid('HW-LEAVER') < 0) and (StrPas(GetVerdict(0, 1)) = '') and
+    (Copy(StrPas(GetVerdict(0, 2)), 1, 7) = '2|test|'));
+  Check('the log says that somebody was removed, and not who', LogGets(LogPath + 'antifake.log', 'account #1 was removed (/af_forget, test)') and
+    not LogHas(LogPath + 'antifake.log', 'Leaver'));
+  Check('a second time there is nobody', Pos('There is no account #1', AskAll(27, 'af_forget', '#1 ' + FgCode, True)) > 0);
+  StartLoad(PChar(FgDb)); WaitLoad;
+  Check('the next start has it empty and the others whole', (not LoadFailed()) and (ProfileCount() = 3) and (StrPas(ProfileName(1)) = '') and
+    (StrPas(ProfileName(0)) = 'Stayer') and (StrPas(ProfileName(2)) = 'Third') and (VisitCount(2) = 1) and
+    (Copy(StrPas(GetVerdict(0, 2)), 1, 7) = '2|test|'));
+  RestoreBackup(PChar(ExtractFileName(FgOld)));
+  StartLoad(PChar(FgDb)); WaitLoad;
+  Check('a copy without the account can be put back', (not LoadFailed()) and (ProfileCount() = 2) and (StrPas(ProfileName(0)) = '') and
+    (StrPas(ProfileName(1)) = 'Stayer') and (StrPas(GetVerdict(0, 1)) = ''));
 
   { a reader that holds the log for a moment costs no line }
   Held := TFileStream.Create(LogPath + 'antifake.log', fmOpenRead or fmShareDenyWrite);

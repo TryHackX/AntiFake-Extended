@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.4.0
+# AntiFake Extended System Advanced 2.5.0
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -25,12 +25,13 @@ and does not get in its way.
 12. [Every setting](#every-setting)
 13. [Building from source](#building-from-source)
 14. [Troubleshooting](#troubleshooting)
-15. [Changes in 2.4.0](#changes-in-240)
-16. [Changes in 2.3.0](#changes-in-230)
-17. [Changes in 2.2.1](#changes-in-221)
-18. [Changes in 2.2.0](#changes-in-220)
-19. [Changes in 2.1.1](#changes-in-211)
-20. [Changes in 2.1](#changes-in-21)
+15. [Changes in 2.5.0](#changes-in-250)
+16. [Changes in 2.4.0](#changes-in-240)
+17. [Changes in 2.3.0](#changes-in-230)
+18. [Changes in 2.2.1](#changes-in-221)
+19. [Changes in 2.2.0](#changes-in-220)
+20. [Changes in 2.1.1](#changes-in-211)
+21. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -193,7 +194,7 @@ nobody holds or a server without ZitroStats is said so.
 | `/privacy <n\|s\|h\|i> <name\|#id>` | what the account uses now |
 | `/privacyall <n\|s\|h\|i> <name\|#id>` | the whole history |
 | `/checkp <n\|s\|h\|i> <name\|#id>` | this account against all the others |
-| `/checkd <n\|s\|h\|i> <value>` | which accounts have this name, computer or address |
+| `/checkd <n\|s\|h\|i> <value>` | which accounts have this name, computer or address; a player finds the address of somebody else by its first two numbers only |
 | `/listprofiles [sort] [asc\|desc]` | every account, in the order below |
 | `/online`, `/showid` | the players on the server and their accounts |
 | `/steam [name\|#id]` | what Steam says |
@@ -226,7 +227,7 @@ full list of words.
 | `/lastvisitors [range]` | who came to the server, one row per account, the last visit first: how often, how long in all, the address of the last visit and its place |
 | `/locate [name]`, `/locateall` | where the players on the server are: an admin sees the address, the country and its code, the region, the city, the postcode, whether it is a proxy, a server room or a mobile line, the provider and the host name |
 | `/showlocate <n\|s\|h\|i> <name\|#id>` | the places of an account and of every account with the same name, Steam id, computer or address |
-| `/geosearch <place> [key:value]` | accounts that played from there: two letters are the code of a country or a continent (`pl`, `eu`), a longer word a part of the name of a country, a region or a city. The provider, the host name, the postcode and the time zone need their key: `isp:`, `dns:`, `zip:`, `timezone:`; `proxy:1`, `hosting:1`, `mobile:1` narrow it down |
+| `/geosearch <place> [key:value]` | accounts that played from there: two letters are the code of a country or a continent (`pl`, `eu`), a longer word a part of the name of a country, a region or a city. The provider, the host name, the postcode and the time zone need their key: `isp:`, `dns:`, `zip:`, `timezone:` (`dns:` and `zip:` for admins only); `proxy:1`, `hosting:1`, `mobile:1` narrow it down |
 
 A `range` is `7d` (or any other number of days), `all`, `today`, `yesterday`, one day
 (`2026-09-01`) or two days in order (`2026-09-01..2026-09-20`), the last one whole; without one a
@@ -269,6 +270,7 @@ player too - whether a visit came through a VPN is a kind of place, the same as 
 | `/storage mirror` | `Engine = mirror`: write the copy into MySQL now; you hear when it is done |
 | `/storage retention` | every limit of keeping: the value of this server and the one in effect, and whether the cutting works |
 | `/storage preview visits` | what the limits of the visits in effect would take now (by age, then by count); nothing is changed |
+| `/af_forget <#id> [code]` | remove an account for good, from the copies too: first it shows the account and a code, then the same line with that code does it ([Forgetting an account](#forgetting-an-account)) |
 
 ---
 
@@ -318,9 +320,10 @@ them, and leaves out what `/multi` leaves out (an address more accounts share th
 
 **Addresses stay with the admins.** Whatever a player may ask, an address is shown whole only to
 an admin and to the player it belongs to; everybody else sees its first two numbers
-(`83.22.*.*`). A Steam account or a computer is shown whole the same way; everybody else sees
-its first 3 characters and `***`. `!locate` shows a player the country, the city and the
-provider; an admin sees the address and everything known about the place.
+(`83.22.*.*`), and `!checkd` finds it by no more than these. A Steam account or a computer is
+shown whole the same way; everybody else sees its first 3 characters and `***`. `!locate` shows a
+player the country, the city and the provider; an admin sees the address and everything known
+about the place.
 
 Flood protection is the same idea as the heavy lists of ZitroStats: one command per player per
 `CommandCooldownSeconds` (3), one list per `HeavyCooldownSeconds` (10), and at most
@@ -503,13 +506,13 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
 - **A journal.** Every `JournalSeconds` (10) whatever changed - logins, play time, visits, what
   Steam said - is appended to `nickreg/antifake.jrn`, so a server that is killed loses seconds instead
   of the quarter of an hour between two full writes. The journal carries the size and the time
-  (UTC) of the file it belongs to, so a journal from another copy of the database is ignored,
-  and a change to or from summer time never throws a good one away. A journal that has grown
-  past 64 MB takes nothing more until the next full write. A new database (no file yet) is
+  (UTC) of the file it belongs to, so a journal from another copy of the database is ignored
+  (`/storage` says so), and a change to or from summer time never throws a good one away. A
+  journal past 64 MB takes nothing more until the next full write. A new database (no file yet) is
   written as soon as the script starts, so the journal works from the first minute. Every
   record carries a checksum: a damaged record ends the replay there, and `/storage` says so.
-  A journal that could not be written (a full disk, a file held by another program) makes the
-  stop of the script write the whole database instead.
+  A journal that could not be written or started again (a full disk, a file held by another
+  program) makes the stop of the script write the whole database instead.
 - **A full write** every `SaveIntervalMinutes` (15) while something changed (players join, play
   or leave), and on `/storage save` (or `/storage now`): to a temporary file, then swapped in;
   the old file is kept as `.bak`. After that the journal starts again empty, with whatever
@@ -520,8 +523,9 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
   written, and the next start puts it on top of the file, so nobody waits for a full write.
   That start writes the file at once, on a thread of its own, and the journal is started again
   only after that write: until then it is the only copy of those changes on disk.
-  Without the journal (`JournalSeconds = 0`), or with a journal that is full, the whole
-  database is written then.
+  Without the journal (`JournalSeconds = 0`), with a journal that is full, or while a full write
+  runs, the whole database is written then. After `JournalSeconds` was set to 0 the next start
+  still reads the journal the last stop wrote.
 - **The daily cleanup** (`[Retention]`) runs a minute after the start and then once a day
   (with `Engine = mysql`: after the first exchange of the run, with the limits in effect of
   every server - [A website](#a-website)), and empties the accounts of the demo recorder.
@@ -533,8 +537,8 @@ Steam data and the admin decisions, next to the data of ZitroStats. On top of it
   servers may still be using the account.
 - **Copies with rotation.** One copy of the finished file every `BackupHours` (24) into
   `nickreg/backup` (as `antifake-<date>.dat`, beside the copies of ZitroStats), keeping the
-  newest `BackupKeep` (7). A database kept in the server folder itself keeps its copies in
-  `antifake-backups`.
+  newest `BackupKeep` (7). A copy gets its name once it is whole. A database kept in the server
+  folder itself keeps its copies in `antifake-backups`.
 - **A file that cannot be read is never overwritten.** The server says so and writes nothing
   until an admin looks at it. `/storage restore <name>` puts a copy back and keeps the file that
   was there as `.replaced-<date>`, and its journal as `.replaced-<date>.jrn` - **nothing is
@@ -663,8 +667,33 @@ on each server until their next start.
 
 ### Forgetting an account
 
-For a player who asks for their data to be removed, with `Engine = mysql` (the tool comes with
-2.2.0; the SQL below works for 2.1.1 as well):
+For a player who asks for their data to be removed. An admin does it in the game or in the console
+of the server, with every `Engine`:
+
+- `/af_forget #N` shows the account and a code: its name and Steam account, its first and last game
+  and how much it holds. `/statusa <name>` has the number. Names repeat: check by the Steam account
+  and the last game that this is the player. Nothing is changed yet.
+- `/af_forget #N <code>` removes it. An account that changed since it was shown is refused: look
+  again. So is one that is playing on this server and, with `Engine = mysql`, one that played on
+  any server in the last 10 minutes, and any account in a run that started without the shared
+  database.
+
+The account then holds nothing (no name, Steam account, computer, address or visit), the decisions
+of the admins about it are taken back, and the places of the addresses only it had are gone. It
+leaves the database of this server, the `.bak`, the journal and every copy in `nickreg/backup`; an
+older copy may have it under another number, so it is looked for there by its Steam account and its
+computers. With `Engine = mysql` the next exchange takes it out of the shared database and every
+other server follows: its file with its next two full writes, its copies as newer ones come. With
+`Engine = mirror` the next write of the copy in MySQL leaves it out. With `local` and `mirror` the
+number goes to the next new player, with `mysql` to nobody.
+
+You hear when it is done and what still holds the account: a copy that could not be written again,
+files that were set aside, the other servers, the logs. Step 7 below has the whole list, and what to
+do when an older copy is put back. The log says that account `#N` was removed and by whom, not who
+it was; what the first line shows in the console of the server stays in the log of the console.
+
+With `Engine = mysql` the same can be done while no server runs, with a tool of its own (the SQL
+below works for a database of 2.1.1 servers as well):
 
 1. Find the account and its number in the database (`N`): `/statusa <name>` shows `Account #N`.
    An account that came in since the last start of the servers may have another number in the
@@ -722,8 +751,8 @@ COMMIT;
    taken back at its old time would come back.
 6. Start the servers. Each reads the database as it is: `/statusa #N` shows an empty account. Its
    number is never given to anybody else; the player gets a new account at the next join.
-7. What is left, on every server that used this database. Delete files only while that server is
-   stopped (step 3):
+7. What is left, on every server that used this database (`/af_forget` has done the first two on
+   the server it was typed on). Delete files only while that server is stopped (step 3):
    - `nickreg/backup/antifake-*.dat`, its copies: they go as newer ones come (`BackupKeep`). With
      `BackupHours = 0` no newer ones come, and the old ones stay until you delete them.
    - `nickreg/antifake.dat.bak`: a full write keeps the file it replaces, so the first one after
@@ -741,8 +770,9 @@ COMMIT;
      the server does not use `mirror` any more.
    - The dumps of the database and the copies of the whole server, until they expire: a restore
      of an older one brings the data back, so keep the date and the number of the account, and
-     repeat these steps after it.
-   - The places of the addresses in `af_db_geo`: they name nobody and go after `GeoKeepDays`.
+     remove it again after that.
+   - After the tool, the places of the addresses in `af_db_geo`: they name nobody and go after
+     `GeoKeepDays`.
 
 ### Both
 
@@ -752,11 +782,16 @@ without `libmysql.dll` or `libmysqlclient.so`. It was tested against MySQL 8.4 a
 11.4: every table, every read of the mirror, the shared database, and the login methods servers
 use - `caching_sha2_password` (the MySQL 8 default, including the first login after a server
 start, when the password is sent encrypted with the server's RSA key) and
-`mysql_native_password`; `sha256_password` is spoken as well. That RSA key keeps the password
-from somebody on the way only when AntiFake has it already: `MysqlServerKey` names the
-server's `public_key.pem`; without it the server is asked for its key, and whoever answers in
-its place gets the password. A server key over 8192 bits, or with an exponent over 4 bytes, and
-an answer over 64 MB are refused.
+`mysql_native_password`; `sha256_password` is spoken as well. A server key over 8192 bits, or with
+an exponent over 4 bytes, and an answer over 64 MB are refused.
+
+**The key of a database on another machine.** That RSA key keeps the password from somebody on the
+way only when AntiFake has it already: whoever answers in the place of the database could send his
+own. So a database on this machine (`127.0.0.1`, `localhost`) is asked for its key, and for one on
+another machine `MysqlServerKey` has to name it: copy `public_key.pem` from the data folder of
+MySQL to the game server by a safe way (`scp`, not the connection to the database) and write its
+path there. Without it a login that needs the key is refused, and the start and `/storage` say what
+to do. A user with `mysql_native_password` needs no key.
 
 What it does not do: an encrypted (TLS) connection. A user created with `REQUIRE SSL`, or a
 server with `require_secure_transport = ON`, refuses the login, and `/storage` says so. The
@@ -1009,8 +1044,9 @@ last lines of `logs/antifake/trace.log` (`[Diagnostics] Trace = 1`).
 
 The programs in `source_dll/tests` test the library without a game server: `aftest`,
 `afstress`, `afconv`, `aflint` and `afexamples` on their own, `afcore` on its own on Windows
-and Linux alike, `afmysql` (the mirror), `afshared` (two servers on one database) and `afweb`
-(a website) against a MySQL or MariaDB of your own. `affixture` writes the fixtures of the
+and Linux alike, `afmysql` (the mirror), `afshared` (two servers on one database), `aflinks` (the
+ties of made-up accounts, for a website that counts them itself) and `afweb` (a website) against
+a MySQL or MariaDB of your own. `affixture` writes the fixtures of the
 account format into `source_dll/tests/fixtures`: made-up accounts and places as the database
 holds them, each with every field described, and the answers of the functions that compare
 names and accounts and convert code pages - for a reader of the records in another language,
@@ -1058,6 +1094,11 @@ speak (MariaDB's `ed25519`). `ALTER USER ... IDENTIFIED WITH mysql_native_passwo
 **MySQL: the login is refused although the password is right.** The user or the server insists
 on TLS (`REQUIRE SSL`, `require_secure_transport`); AntiFake connects without it.
 
+**MySQL: "the login needs the key of the database server".** The database is on another machine,
+its user logs in with `caching_sha2_password` or `sha256_password`, and `MysqlServerKey` is empty:
+copy its `public_key.pem` to the game server and name the file there ([Both](#both)), or give the
+user `mysql_native_password`.
+
 **`/storage`: "trimming paused: server N has not published its limits".** Server N joined the
 shared database but runs AntiFake before 2.2.0, or has not started since, or went back to an
 older version (the log says `server N changes accounts but has not published its limits`):
@@ -1091,6 +1132,31 @@ still be wider - a long place, provider or host name - is cut at 98 characters a
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
 
 ---
+
+## Changes in 2.5.0
+
+Upgrading from 2.4.0: replace `antifake.pas` and the library together. `settings.ini` stays as it
+is, there is no new key. The database file, the journal, the record of an account and the shared
+database keep their layout: servers of 2.4.0 and of 2.5.0 work on one database.
+
+**A database on another machine may need one step.** A login that would have to send the password
+with a key nobody has checked is refused now: that is so when `MysqlServerKey` is empty and the
+user of the database logs in with `caching_sha2_password` (what MySQL 8 gives a new user) or
+`sha256_password`. Copy `public_key.pem` from the data folder of MySQL to the game server and
+name it in `MysqlServerKey`, or give the user `mysql_native_password` ([Both](#both)). With the
+database on the same machine nothing changes.
+
+- **`/af_forget #N`** removes an account for good when a player asks for it: from the database,
+  from its copies and, with a shared database, from every server. It shows the account first and
+  wants a code, and it says what still holds the data and until when
+  ([Forgetting an account](#forgetting-an-account)).
+- **A stop or a `/recompile` loses nothing** of the last seconds before it, also when a full write
+  is running just then. A program that holds the journal for a moment (a backup) costs nothing.
+- **A stop never hangs** on a shared database, a disk or a name server that does not answer.
+- **Addresses**: `!checkd i` and `!geosearch` no longer help a player to find the address of
+  somebody else.
+- The library has 26 functions fewer. No script released since 2.1.1 calls one of them; one you
+  wrote yourself may.
 
 ## Changes in 2.4.0
 

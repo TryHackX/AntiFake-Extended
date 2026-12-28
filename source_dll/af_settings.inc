@@ -32,7 +32,8 @@ begin
   Result := Row[Len2];
 end;
 
-{ the limits of how long data is kept, by their numbers (the retention in effect, below) }
+{ the limits of how long data is kept: their numbers and their keys (the retention in effect,
+  below) }
 const
   RET_ADDRESS_DAYS = 0;
   RET_MAX_ADDRESSES = 1;
@@ -46,9 +47,9 @@ const
 
 { ---------------- settings ---------------- }
 
-{ Every value of S as it is without settings.ini. 2.2.0 reads into a record of its own as well
-  (a change from the website is read on trial before it is written), so the parser fills the
-  record it is given; Settings is the one the library runs on. }
+{ Every value of S as it is without settings.ini. The parser fills the record it is given (a change
+  from the website is read on trial before it is written); Settings is the one the library runs
+  on. }
 procedure SetDefaultSettingsTo(var S: TAntiFakeSettings);
 var
   k: Integer;
@@ -212,9 +213,8 @@ begin
   Result := Integer(n);
 end;
 
-{ An empty value says nothing and keeps the default. Text that is no number used to become
-  Def - 1, which was taken without a word whenever it was inside the range ("SyncSeconds = x"
-  gave 2); now it is counted and the default is kept, like a number out of range. }
+{ An empty value says nothing and keeps the default. Text that is no number is counted and the
+  default is kept, like a number out of range. }
 function SettingInt(const V: string; Def, Lo, Hi: Integer; var Bad: Integer): Integer;
 var
   T: string;
@@ -229,10 +229,10 @@ begin
   end;
 end;
 
-{ AF-01: a limit of how long data is kept (Key: its number in RET_KEYS). A valid number is taken;
-  an empty value or one that is no valid number keeps the default as SettingInt does, but marks
-  the key in Held, and the cutting waits for a fixed value (RetentionHold) - a typo never cuts
-  more than was meant. A later valid line of the key takes the mark back. }
+{ A limit of how long data is kept (Key: RET_*). A valid number is taken; an empty value or one that
+  is no valid number keeps the default as SettingInt does, but marks the key in Held, and the
+  cutting waits for a fixed value (RetentionHold) - a typo never cuts more than was meant. A later
+  valid line of the key takes the mark back. }
 function SettingRet(const V: string; Def, Lo, Hi: Integer; var Bad: Integer; var Held: TAntiFakeRetBad; Key: Integer): Integer;
 var
   T: string;
@@ -293,11 +293,10 @@ begin
   else if K = 'retryseconds' then S.GeoRetrySeconds := SettingInt(Value, DEF_GEO_RETRY_SECONDS, 10, 86400, Bad)
   else if K = 'timeoutms' then S.GeoTimeoutMs := SettingInt(Value, DEF_GEO_TIMEOUT_MS, 500, 60000, Bad)
   else if K = 'refreshdays' then S.GeoRefreshDays := SettingInt(Value, DEF_GEO_REFRESH_DAYS, 1, 3650, Bad)
-  { the limits of how long data is kept, with their numbers of RET_KEYS (6, 5, 4, 0, 2, 3, 1) }
-  else if K = 'geokeepdays' then S.GeoKeepDays := SettingRet(Value, DEF_GEO_KEEP_DAYS, 0, 3650, Bad, S.RetBad, 6)
+  else if K = 'geokeepdays' then S.GeoKeepDays := SettingRet(Value, DEF_GEO_KEEP_DAYS, 0, 3650, Bad, S.RetBad, RET_GEO_DAYS)
   else if K = 'geotextplain' then S.GeoTextPlain := SettingBool(Value, False, Bad)
-  else if K = 'visitkeepcount' then S.VisitKeepCount := SettingRet(Value, DEF_VISIT_KEEP_COUNT, 0, MAX_VISITS_HARD, Bad, S.RetBad, 5)
-  else if K = 'visitkeepdays' then S.VisitKeepDays := SettingRet(Value, DEF_VISIT_KEEP_DAYS, 0, 3650, Bad, S.RetBad, 4)
+  else if K = 'visitkeepcount' then S.VisitKeepCount := SettingRet(Value, DEF_VISIT_KEEP_COUNT, 0, MAX_VISITS_HARD, Bad, S.RetBad, RET_VISIT_COUNT)
+  else if K = 'visitkeepdays' then S.VisitKeepDays := SettingRet(Value, DEF_VISIT_KEEP_DAYS, 0, 3650, Bad, S.RetBad, RET_VISIT_DAYS)
   else if K = 'visitcooldownminutes' then S.VisitCooldownMinutes := SettingInt(Value, DEF_VISIT_COOLDOWN_MINUTES, 0, 1440, Bad)
   else if K = 'lastvisitsrows' then S.LastVisitsRows := SettingInt(Value, 500, 10, 5000, Bad)
   else if K = 'commandcooldownseconds' then S.CommandCooldownSeconds := SettingInt(Value, 3, 0, 120, Bad)
@@ -356,15 +355,15 @@ begin
   else if K = 'multiaccountbyaddress' then S.MultiByAddress := SettingBool(Value, True, Bad)
   else if K = 'multiaccountmaxlinks' then S.MultiMaxLinks := SettingInt(Value, 25, 1, 500, Bad)
   else if K = 'multiaccountreportscore' then S.MultiReportScore := SettingInt(Value, 55, 1, 100, Bad)
-  { a pair has four signals at most (computer, Steam, address or network, name): 5 and 6 asked
-    for more than there is, and nobody was ever reported; they mean all four }
+  { a pair has four signals at most (computer, Steam, address or network, name): 5 and 6 ask for
+    more than there is, and nobody would ever be reported; they mean all four }
   else if K = 'multiaccountminsignals' then S.MultiMinSignals := Min(4, SettingInt(Value, 1, 1, 6, Bad))
   else if K = 'multiaccountmaxshared' then S.MultiMaxShared := SettingInt(Value, 20, 2, 1000, Bad)
   else if K = 'multiaccountmaxsharedcomputer' then S.MultiMaxSharedPC := SettingInt(Value, 200, 2, 5000, Bad)
   { the names of the keys are read without their section, so the Steam ones carry it }
-  { a key in double quotes (as a password may be written) was taken with its quotes. One with
-    anything but letters and digits in it would change the address curl asks: it is counted
-    with the values out of range and left out (the Steam part stays off) - and never shown. }
+  { a key may be written in double quotes, as a password may. One with anything but letters and
+    digits in it would change the address curl asks: it is counted with the values out of range and
+    left out (the Steam part stays off) - and never shown. }
   else if K = 'steamapikey' then
   begin
     S.SteamKey := SettingSecret(Value);
@@ -380,12 +379,12 @@ begin
   { at most 30: a question to Steam that hangs is waited for that long, and every second of it
     is a second the end of the server may have to wait }
   else if K = 'steamtimeoutseconds' then S.CurlTimeoutSeconds := SettingInt(Value, 10, 2, 30, Bad)
-  else if K = 'addressdays' then S.AddressDays := SettingRet(Value, DEF_ADDRESS_DAYS, 0, 3650, Bad, S.RetBad, 0)
-  else if K = 'namedays' then S.NameDays := SettingRet(Value, DEF_NAME_DAYS, 0, 3650, Bad, S.RetBad, 2)
-  else if K = 'hwiddays' then S.HwidDays := SettingRet(Value, DEF_HWID_DAYS, 0, 3650, Bad, S.RetBad, 3)
-  else if K = 'maxaddresses' then S.MaxAddresses := SettingRet(Value, DEF_MAX_ADDRESSES, 0, 1000, Bad, S.RetBad, 1)
+  else if K = 'addressdays' then S.AddressDays := SettingRet(Value, DEF_ADDRESS_DAYS, 0, 3650, Bad, S.RetBad, RET_ADDRESS_DAYS)
+  else if K = 'namedays' then S.NameDays := SettingRet(Value, DEF_NAME_DAYS, 0, 3650, Bad, S.RetBad, RET_NAME_DAYS)
+  else if K = 'hwiddays' then S.HwidDays := SettingRet(Value, DEF_HWID_DAYS, 0, 3650, Bad, S.RetBad, RET_HWID_DAYS)
+  else if K = 'maxaddresses' then S.MaxAddresses := SettingRet(Value, DEF_MAX_ADDRESSES, 0, 1000, Bad, S.RetBad, RET_MAX_ADDRESSES)
   else if K = 'profiledays' then S.ProfileDays := SettingInt(Value, DEF_PROFILE_DAYS, 0, 3650, Bad)
-  { [Website], 2.2.0 }
+  { [Website] }
   else if K = 'webstate' then S.WebState := SettingBool(Value, True, Bad)
   else if K = 'websettings' then S.WebSettings := SettingBool(Value, False, Bad)
   else if K = 'webverdicts' then S.WebVerdicts := SettingBool(Value, False, Bad)
@@ -394,11 +393,10 @@ begin
     Inc(Unknown);
 end;
 
-{ The value of a line without the comment behind it. The README writes the settings as
-  "Engine = mirror   ; local | mirror | mysql", and that comment used to become part of the
-  value: an Engine nobody knew, a SteamApiKey of "; empty = ...". A comment starts at a ';'
-  that follows a space or a tab, or at a ';' right after the '='. A value that has to keep
-  such a ';' (a password) is written in double quotes, and the closing quote ends it. }
+{ The value of a line without the comment behind it: the README writes the settings as "Engine =
+  mirror ; local | mirror | mysql". A comment starts at a ';' that follows a space or a tab, or at a
+  ';' right after the '='. A value that has to keep such a ';' (a password) is written in double
+  quotes, and the closing quote ends it. }
 function SettingValueOf(const Raw: string): string;
 var
   p: Integer;
@@ -434,11 +432,11 @@ begin
     if (S[k] in ['0'..'9', 'A'..'Z', 'a'..'z', '_']) and (Length(Result) < 40) then Result := Result + S[k];
 end;
 
-{ The text of settings.ini into S, the way 2.1.1 read the file: the lines as TStringList splits
-  them (CR, LF or both; a UTF-8 BOM is taken off and the text after it turned into the code page
-  of the system, as LoadFromFile did), the defaults first, then every line that sets a key, the
-  last one of a key winning. Bad counts the values out of range, Unknown the keys nobody knows.
-  What needs the whole file is settled at the end: S.Setup and the mistyped limits. }
+{ The text of settings.ini into S: the lines as TStringList splits them (CR, LF or both; a UTF-8 BOM
+  is taken off and the text after it turned into the code page of the system, as LoadFromFile does),
+  the defaults first, then every line that sets a key, the last one of a key winning. Bad counts the
+  values out of range, Unknown the keys nobody knows. What needs the whole file is settled at the
+  end: S.Setup and the mistyped limits. }
 procedure LoadSettingsText(const Text: AnsiString; var S: TAntiFakeSettings; out Bad, Unknown: Integer);
 var
   L, Strange: TStringList;
@@ -762,23 +760,18 @@ const
     'AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlL' +
     'lLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs';
 
-{ ip-api.com answers in UTF-8 and the game console draws one byte per character, so "Vasterbotten
-  County" arrived as mojibake. Text is converted once, when it is stored: the Latin-1 range keeps
-  its byte, the handful of characters CP1252 adds get theirs, everything else is written with the
-  closest plain letter (and an unknown sign becomes '?'). }
+{ ---------------- the retention in effect ----------------
 
-{ ---------------- the retention in effect (2.2.0) ----------------
-
-  With Engine = mysql what the cleanup of one server throws away goes on every other server too,
-  so a server never cuts by its own settings.ini alone. For each of the seven keys of how long
-  the data is kept it takes the value that keeps the most among its own, the ones the other
-  servers of the database published (af_web_servers.retention) and the one a website set for all
-  of them (af_web_shared): 0 (no limit) wins, else the largest; VisitKeepCount 0 is 200. A server
-  that joined the database and published nothing (2.1.1, or one that never ran 2.2.0) stops the
-  cutting of lists and visits altogether, until it publishes or is retired, and so does a run that
-  has not read the others yet (the hard limit of 200 visits always holds). Without Engine = mysql
-  the own values are the ones in effect, as before. The numbers are written by the exchange thread
-  and read anywhere without a lock: a reader sees the old or the new one. }
+  With Engine = mysql what the cleanup of one server throws away goes on every other server too, so
+  a server never cuts by its own settings.ini alone. For each of the seven keys of how long the data
+  is kept it takes the value that keeps the most among its own, the ones the other servers of the
+  database published (af_web_servers.retention) and the one a website set for all of them
+  (af_web_shared): 0 (no limit) wins, else the largest; VisitKeepCount 0 is 200. A server that
+  joined the database and published nothing (a version before 2.2.0) stops the cutting of lists and
+  visits altogether, until it publishes or is retired, and so does a run that has not read the
+  others yet (the hard limit of 200 visits always holds). Without Engine = mysql the own values are
+  the ones in effect. The numbers are written by the exchange thread and read anywhere without a
+  lock: a reader sees the old or the new one. }
 
 const
   { why nothing is cut now }
@@ -800,8 +793,11 @@ var
     set for all of them put into settings.ini: with Engine = mysql the cleanup waits for it }
   RetFirstRound: Boolean = False;
 
-{ Engine = mysql: the other servers' cleanups count here }
-function RetentionShared: Boolean;
+{ Engine = mysql with a database named, also in a run that started without it (the database did not
+  answer and antifake.shared was missing). The account numbers belong to the shared database then: no
+  account is emptied by the cleanup and no emptied number is given to somebody else. And what the
+  cleanup of one server throws away goes on every other one: the limits of all of them count. }
+function SharedEngine: Boolean;
 begin
   Result := SharedOn or ((Settings.MysqlEngine = ENGINE_MYSQL) and (Trim(Settings.MysqlHost) <> ''));
 end;
@@ -836,14 +832,14 @@ function RetentionHold: Integer;
 begin
   Result := HOLD_NONE;
   if Settings.Setup <> '' then Exit(HOLD_SETUP);
-  { AF-01: a limit whose value is not valid holds the cutting in every engine (the lists keep their
+  { a limit whose value is not valid holds the cutting in every engine (the lists keep their
     most, MAX_VISITS_HARD visits) until settings.ini is fixed }
   if Settings.RetBad <> [] then
   begin
     Result := HOLD_BAD_SETTING;
     Exit;
   end;
-  if not RetentionShared then Exit;
+  if not SharedEngine then Exit;
   if not RetPeersRead then Result := HOLD_NOT_READ
   else if RetHoldServer <> 0 then Result := HOLD_PEER;
 end;
@@ -886,7 +882,7 @@ var
 begin
   Result := RetOwn(Settings, Key);
   if (Key = RET_VISIT_COUNT) and ((Result <= 0) or (Result > MAX_VISITS_HARD)) then Result := MAX_VISITS_HARD;
-  if not RetentionShared then Exit;
+  if not SharedEngine then Exit;
   P := RetPeer[Key];
   if P >= 0 then Result := RetMoreKept(Key, Result, P);
 end;

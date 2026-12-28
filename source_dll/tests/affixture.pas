@@ -1,6 +1,6 @@
 program affixture;
 
-{ AntiFake Extended 2.2.0 - the fixtures of the account format for a website (TEST-03).
+{ AntiFake Extended - the fixtures of the account format for a website.
 
   Written by the library's own code - its records and SharedPackData, SetOtherDataString,
   SetGeoString, MarkProfileFirstUsed, SanitizeString, CalculateSimilarity, LinkScoreOf,
@@ -25,7 +25,7 @@ program affixture;
                          names
     kepttoconsole.json   KeptToConsole with the code pages 1250 and 1252
     codepage.json        CodepageToUtf8 of every byte 128-255 in 1250, 1252, 65001 and any other
-  The same program writes the same bytes on Windows and on Linux i386 (the gate TEST-13 compares).
+  The same program writes the same bytes on Windows and on Linux i386.
   Built from the library folder (source_dll) with FPC 3.2.2:
     fpc -Mobjfpc -Sh -O2 -Fu. -Fi. -FUbuild/test -FEbuild/test tests/affixture.pas }
 

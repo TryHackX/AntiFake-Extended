@@ -6,15 +6,16 @@ unit mysqlwire;
   size, so the usual way - libmysql.dll or libmysqlclient.so next to the server - needs a
   client library built for 32 bits, which is hard to find today. This unit needs none: it
   opens a TCP connection and talks to the database server directly. The database server may
-  be 32- or 64-bit, on this machine or on another one; MySQL 8.x, 9.x and MariaDB 10.x
+  be 32- or 64-bit, on this machine or on another one; MySQL 8.x and 9.x and MariaDB 10.x
   and 11.x all speak the same protocol.
 
   Covered: the handshake, the password methods the servers use (mysql_native_password,
   caching_sha2_password with its fast and its full path, sha256_password), a server that
   switches the method half way, text queries and their result sets. The password of the full
   path is encrypted with the server's RSA key: the one the caller gives (ServerPublicKey), or
-  else the one the server sends when asked - which comes over the same plain connection, so
-  only the given key keeps the password from somebody on the way. Not covered: TLS (this
+  else the one the server sends when asked. That one comes over the same plain connection, and
+  somebody on the way could send his own and read the password, so it is taken only from a
+  server on this machine (127.x.x.x, localhost; connections go over IPv4). Not covered: TLS (this
   client never asks for it: a server that demands it refuses the login with an error of its
   own, and a user that must use it gets "access denied"), compression, prepared statements.
 
@@ -92,6 +93,7 @@ type
     FAborted: Boolean;
     FSeq: Byte;
     FServerVersion: AnsiString;
+    FConnectionId: Int64;
     FAffected: Int64;
     FPublicKey: AnsiString;
     procedure Drop;
@@ -100,11 +102,12 @@ type
     procedure WriteAll(const Buf; Count: LongInt);
     function ReadPacket: AnsiString;
     procedure WritePacket(const Payload: AnsiString);
+    procedure ParseRow(const Pkt: AnsiString; var Row: TMyRow; var Nul: TMyNulls);
     procedure ServerError(const P: AnsiString);
     procedure Authenticate(const Greeting: AnsiString);
     function Send(const SQL: AnsiString): AnsiString;
     function ReadRows(const First: AnsiString): TMyResult;
-    procedure ReadColumns(const First: AnsiString; var Names: array of AnsiString);
+    procedure ReadColumns(var Names: array of AnsiString);
   public
     Host: AnsiString;
     Port: LongInt;
@@ -117,8 +120,11 @@ type
       public_key.pem, or what SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key' shows).
       With it the password of the full caching_sha2_password path and of sha256_password is
       encrypted with this key, and the key the server sends is never used. Empty (the default):
-      the server is asked for its key, as before. }
+      a server on this machine is asked for its key, and the login to a server on another
+      machine that needs the key fails with a message that names this setting. }
     ServerPublicKey: AnsiString;
+    { what the program that uses this unit calls that setting (for the message of a refused login) }
+    KeySetting: AnsiString;
     constructor Create;
     destructor Destroy; override;
     procedure Connect;
@@ -140,6 +146,10 @@ type
     function Open(const SQL: AnsiString): TMyCursor;
     function Ping: Boolean;
     property ServerVersion: AnsiString read FServerVersion;
+    { the server's id of the last connection (CONNECTION_ID()), kept after Close: a new connection
+      can end a session the server still holds for this one with KILL - its locks and an
+      unfinished transaction go with it }
+    property ConnectionId: Int64 read FConnectionId;
     property AffectedRows: Int64 read FAffected;
   end;
 
@@ -156,6 +166,13 @@ type
     procedure Flush;
     property Total: LongInt read FTotal;
   end;
+
+{ Takes the named lock Name (an SQL expression) for this session, which holds it as long as it lives. Holder is the
+  session of this program that had it last: a connection lost without a goodbye (a cut network, an answer that never
+  came) can leave the database holding that session, and the lock, until it notices, so it is ended here (KILL). The
+  lock of another program is never touched: False, and Owner is its session. The session ends after 120 s of silence,
+  so a machine that vanished does not hold the lock for hours: its owner has to talk more often than that. }
+function MyTakeLock(Conn: TMyConnection; const Name: AnsiString; var Holder: Int64; out Owner: Int64): Boolean;
 
 { CREATE TABLE IF NOT EXISTS (InnoDB, utf8mb4) with these columns ('name definition') and keys,
   then every column a table that was already there lacks is added, so a table made by hand or
@@ -310,10 +327,11 @@ function RtlGenRandom(RandomBuffer: Pointer; RandomBufferLength: LongWord): Byte
   external 'advapi32.dll' name 'SystemFunction036';
 {$ENDIF}
 
+{ the random seed of the RSA padding: the system's source or nothing - a guessable seed would weaken
+  the encrypted password, so without a source the connection fails instead }
 function RandomBytes(Count: LongInt): AnsiString;
-var
-  i: LongInt;
 {$IFNDEF WINDOWS}
+var
   F: TFileStream;
 {$ENDIF}
 begin
@@ -335,9 +353,7 @@ begin
   except
   end;
 {$ENDIF}
-  Randomize;
-  for i := 1 to Count do
-    Result[i] := AnsiChar(Random(256));
+  raise EMyError.CreateCode(0, 'no source of random bytes for encrypting the password');
 end;
 
 { ---------------- SHA-1 and SHA-256 ---------------- }
@@ -1031,15 +1047,23 @@ begin
 end;
 
 { one row of the text protocol: a length-encoded value per column, $FB for NULL }
-procedure ParseRow(const Pkt: AnsiString; var Row: TMyRow; var Nul: TMyNulls);
+procedure TMyConnection.ParseRow(const Pkt: AnsiString; var Row: TMyRow; var Nul: TMyNulls);
 var
   i, P: LongInt;
   L: Int64;
+
+  procedure InvalidRow;
+  begin
+    Drop;
+    raise EMyError.CreateCode(0, 'invalid database result row');
+  end;
 begin
   P := 1;
   for i := 0 to High(Row) do
   begin
-    if (P <= Length(Pkt)) and (Byte(Pkt[P]) = $FB) then
+    if (P > Length(Pkt)) or (Byte(Pkt[P]) = $FF) then
+      InvalidRow;
+    if Byte(Pkt[P]) = $FB then
     begin
       Inc(P);
       Row[i] := '';
@@ -1048,9 +1072,8 @@ begin
     else
     begin
       L := LenEnc(Pkt, P);
-      { a length past the end of the packet (a broken answer) stops at its end, as in LenEncStr }
-      if L > Int64(Length(Pkt)) - P + 1 then
-        L := Int64(Length(Pkt)) - P + 1;
+      if (L < 0) or (L > Int64(Length(Pkt)) - P + 1) then
+        InvalidRow;
       if L > 0 then
       begin
         Row[i] := Copy(Pkt, P, L);
@@ -1061,6 +1084,8 @@ begin
       Nul[i] := False;
     end;
   end;
+  if P <> Length(Pkt) + 1 then
+    InvalidRow;
 end;
 
 procedure TMyResult.AddRow(const R: TMyRow; const N: array of Boolean);
@@ -1167,7 +1192,7 @@ begin
     FDone := True;
     FConn.ServerError(Pkt);
   end;
-  ParseRow(Pkt, FRow, FNull);
+  FConn.ParseRow(Pkt, FRow, FNull);
   Result := True;
 end;
 
@@ -1216,8 +1241,10 @@ begin
   inherited Create;
   InitCriticalSection(FLock);
   Port := 3306;
-  ConnectTimeoutMs := 5000;
+  { Abort does not reach a connection that is being made: a stop of the game waits this long at most }
+  ConnectTimeoutMs := 2500;
   IOTimeoutMs := 30000;
+  KeySetting := '[MySQL] ServerPublicKey';
 end;
 
 destructor TMyConnection.Destroy;
@@ -1244,6 +1271,27 @@ begin
     LeaveCriticalSection(FLock);
   end;
   S.Free;
+end;
+
+{ 127.x.x.x, ::1 or localhost: the connection does not leave this machine }
+function HostIsLocal(const H: AnsiString): Boolean;
+var
+  S: AnsiString;
+  i, Dots: LongInt;
+begin
+  S := LowerCase(Trim(H));
+  if (S = 'localhost') or (S = '::1') or (S = '[::1]') then
+    Exit(True);
+  Result := False;
+  if Copy(S, 1, 4) <> '127.' then
+    Exit;
+  Dots := 0;
+  for i := 1 to Length(S) do
+    if S[i] = '.' then
+      Inc(Dots)
+    else if not (S[i] in ['0'..'9']) then
+      Exit;
+  Result := Dots = 3;
 end;
 
 { ServerPublicKey as PEM text: given as such, or read from the file it names }
@@ -1317,16 +1365,22 @@ begin
 end;
 {$ELSE}
 var
-  S: TFDSet;
-  T: TTimeVal;
+  P: TPollFd;
+  R: LongInt;
 begin
-  if (H < 0) or (H >= FD_MAXFDSET) then
+  if H < 0 then
     Exit(True);
-  fpFD_ZERO(S);
-  fpFD_SET(H, S);
-  T.tv_sec := Ms div 1000;
-  T.tv_usec := (Ms mod 1000) * 1000;
-  Result := fpSelect(H + 1, @S, nil, nil, @T) <> 0;
+  { 7.7.0 (I-04): poll, not select - select has no room for a socket numbered FD_SETSIZE (1024) or above, which a
+    busy server process reaches; such a socket counted as "has something to read" and Usable cut the sound idle
+    connection. A signal to the process (a helper program ending, for one) interrupts the wait: it is waited
+    again, not taken for an answer - Usable would cut a sound connection for it }
+  repeat
+    P.fd := H;
+    P.events := POLLIN;
+    P.revents := 0;
+    R := fpPoll(@P, 1, Ms);
+  until (R >= 0) or (fpgeterrno <> ESysEINTR);
+  Result := R <> 0;
 end;
 {$ENDIF}
 
@@ -1409,7 +1463,12 @@ begin
   repeat
     ReadExact(Hd, 4);
     Len := Hd[0] or (Hd[1] shl 8) or (Hd[2] shl 16);
-    FSeq := Byte(Hd[3] + 1);
+    if Hd[3] <> FSeq then
+    begin
+      Drop;
+      raise EMyError.CreateCode(0, 'database packet out of sequence');
+    end;
+    FSeq := Byte(FSeq + 1);
     if Int64(Length(Result)) + Len > MAX_ANSWER then
     begin
       Drop;
@@ -1466,6 +1525,17 @@ var
   Caps, Flags: LongWord;
   Nonce, Plugin, Reply, Resp, Pkt, Data: AnsiString;
 
+  { a key the server sends over this plain connection could come from somebody on the way, who
+    would then read the password: it is used only when the server runs on this machine }
+  procedure NeedLocalKey;
+  begin
+    if not HostIsLocal(Host) then
+      raise EMyError.CreateCode(0, 'the database server at ' + Host + ' wants the full password check, ' +
+        'which without TLS needs its RSA public key. A key sent over the network could come from somebody ' +
+        'on the way, so it is taken only from a server on this machine: set ' + KeySetting + ' to the ' +
+        'public_key.pem of the database server, or give the database user mysql_native_password');
+  end;
+
   function Answer(const Method, Seed: AnsiString): AnsiString;
   begin
     if Method = 'mysql_native_password' then
@@ -1479,7 +1549,11 @@ var
       if Password = '' then
         Result := #0
       else
+      begin
+        if ServerPublicKey = '' then
+          NeedLocalKey;
         Result := #1;
+      end;
     end
     else
       raise EMyError.CreateCode(0, 'the server wants the password method "' + Method +
@@ -1498,7 +1572,10 @@ var
     if ServerPublicKey <> '' then
       Result := GivenKey
     else
+    begin
+      NeedLocalKey;
       Result := Sent;
+    end;
   end;
 
 begin
@@ -1515,7 +1592,8 @@ begin
     Inc(Z);
   FServerVersion := Copy(Greeting, P, Z - P);
   P := Z + 1;
-  Inc(P, 4);                                       { connection id }
+  FConnectionId := GetLe(Greeting, P, 4);
+  Inc(P, 4);
   Nonce := Copy(Greeting, P, 8);
   Inc(P, 9);                                       { and the filler }
   Caps := GetLe(Greeting, P, 2);
@@ -1609,7 +1687,10 @@ begin
               else if FPublicKey <> '' then
                 WritePacket(Encrypted(FPublicKey, Nonce))
               else
+              begin
+                NeedLocalKey;
                 WritePacket(#2);                   { send your public key, please }
+              end;
             end
             else if Pos('-----BEGIN', Data) > 0 then
               WritePacket(Encrypted(KeyFor(Data), Nonce))
@@ -1704,7 +1785,7 @@ begin
     ServerError(Result);
 end;
 
-procedure TMyConnection.ReadColumns(const First: AnsiString; var Names: array of AnsiString);
+procedure TMyConnection.ReadColumns(var Names: array of AnsiString);
 var
   i, P: LongInt;
   Pkt: AnsiString;
@@ -1745,7 +1826,7 @@ begin
       raise EMyError.CreateCode(0, 'the database server sent an answer this client cannot read');
     end;
     SetLength(Result.FColumns, Cols);
-    ReadColumns(First, Result.FColumns);
+    ReadColumns(Result.FColumns);
     Nul := nil;
     SetLength(Nul, Cols);
     while True do
@@ -1835,7 +1916,7 @@ begin
       raise EMyError.CreateCode(0, 'the database server sent an answer this client cannot read');
     end;
     SetLength(Result.FColumns, Cols);
-    ReadColumns(First, Result.FColumns);
+    ReadColumns(Result.FColumns);
     SetLength(Result.FRow, Cols);
     SetLength(Result.FNull, Cols);
   except
@@ -1875,15 +1956,56 @@ begin
   end;
 end;
 
+{ ---------------- locks ---------------- }
+
+function MyTakeLock(Conn: TMyConnection; const Name: AnsiString; var Holder: Int64; out Owner: Int64): Boolean;
+
+  function Ask(const SQL: AnsiString): Int64;
+  var
+    R: TMyResult;
+  begin
+    R := Conn.Query('SELECT ' + SQL);
+    try
+      Result := R.Int(0, 0);
+    finally
+      R.Free;
+    end;
+  end;
+
+begin
+  Owner := 0;
+  Conn.Exec('SET SESSION wait_timeout=120');
+  Result := Ask('GET_LOCK(' + Name + ',0)') = 1;
+  if not Result then
+  begin
+    Owner := Ask('IS_USED_LOCK(' + Name + ')');
+    if (Holder > 0) and (Owner = Holder) then
+    begin
+      try
+        Conn.Exec('KILL ' + IntToStr(Holder));
+      except
+        { the session is gone already }
+        on E: EMyError do
+          if E.Code = 0 then
+            raise;
+      end;
+      { shorter than the read timeout of the connection }
+      Result := Ask('GET_LOCK(' + Name + ',3)') = 1;
+    end;
+  end;
+  if Result then
+    Holder := Conn.ConnectionId;
+end;
+
 { ---------------- tables ---------------- }
 
 procedure MyPrepareTable(Conn: TMyConnection; const Table: AnsiString; const Cols: array of AnsiString;
   const Keys: AnsiString);
 var
-  SQL, Name: AnsiString;
+  SQL, Name, Def: AnsiString;
   R: TMyResult;
   Have: TStringList;
-  i, Sp: LongInt;
+  i, Sp, At, Shut: LongInt;
 begin
   SQL := 'CREATE TABLE IF NOT EXISTS ' + Table + ' (';
   for i := 0 to High(Cols) do
@@ -1923,6 +2045,41 @@ begin
       end;
     finally
       R.Free;
+    end;
+    { the indexes of Keys ("KEY name (columns)") a table made by an older version lacks: InnoDB adds
+      them without stopping the readers and writers }
+    Have.Clear;
+    R := Conn.Query('SHOW INDEX FROM ' + Table);
+    try
+      for i := 0 to R.RowCount - 1 do
+        Have.Add(R.Str(i, 2));
+    finally
+      R.Free;
+    end;
+    At := 1;
+    while At <= Length(Keys) do
+    begin
+      i := Pos('KEY ', Keys, At);
+      if i = 0 then
+        Break;
+      Shut := Pos(')', Keys, i);
+      if Shut = 0 then
+        Break;
+      At := Shut + 1;
+      if (i > 8) and (Copy(Keys, i - 8, 8) = 'PRIMARY ') then
+        Continue;
+      Def := Copy(Keys, i, Shut - i + 1);
+      Name := Trim(Copy(Def, 5, Pos('(', Def) - 5));
+      if (Name = '') or (Have.IndexOf(Name) >= 0) then
+        Continue;
+      try
+        Conn.Exec('ALTER TABLE ' + Table + ' ADD ' + Def);
+      except
+        { added at the same moment by another server (1061, duplicate key name) }
+        on Ex: EMyError do
+          if Ex.Code <> 1061 then
+            raise;
+      end;
     end;
   finally
     Have.Free;

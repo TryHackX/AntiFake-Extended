@@ -5,9 +5,9 @@
 { ---------------- copies that are kept ---------------- }
 
 { A plain copy, in pieces, so a big database does not want a big block of memory. A write that
-  fails (a full disk) raises instead of returning 0: the copy is then False and the piece of it
-  is deleted - a short copy used to count as made, and the rotation threw an older good one
-  away for it. The copy is on the disk when this returns. }
+  fails (a full disk) raises instead of returning 0, and a read that fails looks like the end of
+  the file, so the lengths are compared: the copy is then False and the piece of it is deleted.
+  The copy is on the disk when this returns. }
 function CopyFileTo(const Source, Dest: string): Boolean;
 var
   Src, Dst: TFileStream;
@@ -27,7 +27,8 @@ begin
           n := Src.Read(Buf, SizeOf(Buf));
           if n > 0 then Dst.WriteBuffer(Buf, n);
         until n <= 0;
-        { AF-29: a copy that is not on the disk is no copy }
+        if Dst.Size <> Src.Size then raise EInOutError.Create('cannot read ' + Source + ' to its end');
+        { a copy that is not on the disk is no copy }
         if not SyncFileHandle(Dst.Handle) then
           raise EInOutError.Create('cannot put ' + Dest + ' on the disk');
       finally Dst.Free; end;
@@ -128,6 +129,10 @@ begin
   end;
 end;
 
+const
+  { a copy that is being made; none of the list (ListBackupFiles) }
+  COPY_TMP = 'antifake-copy.tmp';
+
 { a copy of the file that was just finished, and the oldest ones over the limit go away.
   Runs on the save thread, never on the game thread. }
 procedure KeepBackup(const DbPath: string);
@@ -156,7 +161,9 @@ begin
       if (Newest > 0) and (Now - Newest < Settings.BackupHours / 24.0) then Exit;
     end;
     Name := Dir + PathDelim + 'antifake-' + FormatDateTime('yyyymmdd-hhnnss', Now) + '.dat';
-    if not CopyFileTo(DbPath, Name) then Exit;
+    { it gets its name once it is whole: a server killed half way would leave a piece in the list }
+    if not CopyFileTo(DbPath, Dir + PathDelim + COPY_TMP) then Exit;
+    if not ReplaceFileAtomic(Dir + PathDelim + COPY_TMP, Name) then Exit;
     LogEvent('copy of the database made: ' + Name);
     Files.Free;
     Files := ListBackupFiles(DbPath);
@@ -178,11 +185,11 @@ end;
 var
   MoveNote: string = '';    { what MoveOldDatabase did, for the note after the load }
 
-{ The database used to sit in the server folder (antifake.dat, its .bak and .jrn, the copies in
-  antifake-backups and the trace log). When the settings name a folder (nickreg/antifake.dat)
-  and it has no database yet, all of it moves there before the first read: moved, not copied,
-  so the journal still fits its file, and nothing is left behind or deleted. Runs on the load
-  thread. The note says what happened; '' = nothing to do. }
+{ Older versions kept the database in the server folder (antifake.dat, its .bak and .jrn, the copies
+  in antifake-backups and the trace log). When the settings name a folder (nickreg/antifake.dat) and
+  it has no database yet, all of it moves there before the first read: moved, not copied, so the
+  journal still fits its file, and nothing is left behind or deleted. Runs on the load thread. The
+  note says what happened; '' = nothing to do. }
 function MoveOldDatabase(const DbPath: string): string;
 var
   Old, OldDir, NewDir, Name: string;
@@ -262,7 +269,7 @@ const
     (JOURNAL_FORMAT, AntiFake 2.0) has none and is replayed as before. }
   JOURNAL_FORMAT_SUM = 2;
   { a new account of the journal comes right after the ones before it; one this far beyond
-    them is a damaged record (it used to make the list that long, up to 5 million accounts) }
+    them is a damaged record (the list would grow to that length) }
   JOURNAL_MAX_JUMP = 1000;
 
 var
@@ -337,9 +344,11 @@ begin
 end;
 
 { A journal that belongs to the database that is on disk now. Runs on the load and the save
-  thread; a write of the journal thread may be under way, and the new journal waits for it:
-  starting the file again in the middle of that write used to fail, and a journal that did
-  not start is ignored at the next start. }
+  thread; a write of the journal thread may be under way, and the new journal waits for it. The
+  file may be held for a moment (a copy being made, a virus scanner), so it is tried a few times.
+  Without a new journal the old one would take changes nobody reads again, so there is none until
+  the next full write starts it: every change keeps its mark, and the end of the script writes the
+  whole database (Journal_Final finds no journal). }
 procedure JournalStart(const DbPath: string);
 var
   F: TFileStream;
@@ -348,6 +357,8 @@ var
   TimeUtc, TimeLocal: Double;
   Mine: Boolean;
   Deadline: QWord;
+  Round: Integer;
+  Problem: string;
 begin
   Mine := False;
   Deadline := GetTickCount64 + 10000;
@@ -367,43 +378,49 @@ begin
     { the paths are read by other threads (CurrentDbPath, Journal_Flush): replaced under the lock }
     SetLoadedPath(DbPath);
     if not Mine then
-    begin
-      { a write of the journal that holds it this long would collide with a new file; the
-        journal stays off until the next full write starts it again, and the end of the server
-        writes the whole database (Journal_Final finds no journal) }
-      EnterCriticalSection(JournalCS);
+      { a write that holds it this long would collide with a new file }
+      Problem := 'it was busy for 10 s'
+    else if not SnapshotStamp(DbPath, Size, TimeUtc, TimeLocal) then
+      Problem := 'the database file cannot be looked at'
+    else
+      for Round := 1 to 5 do
       try
-        JournalPath := '';
-      finally LeaveCriticalSection(JournalCS); end;
-      SetJournalError('the journal was busy for 10 s after a full write and was not started again; ' +
-        'it starts with the next full write');
-      Exit;
-    end;
+        F := TFileStream.Create(JournalNameFor(DbPath), fmCreate);
+        try
+          FillChar(H, SizeOf(H), 0);
+          H.Magic := JOURNAL_MAGIC;
+          H.Format := JOURNAL_FORMAT_SUM;
+          H.SnapSize := Size;
+          H.SnapTime := TimeUtc;
+          H.Written := NowUtc;
+          F.WriteBuffer(H, SizeOf(H));
+          JournalBytes := SizeOf(H);
+        finally F.Free; end;
+        Problem := '';
+        Break;
+      except
+        on E: Exception do
+        begin
+          Problem := E.Message;
+          if Round < 5 then Sleep(100);
+        end;
+      end;
     EnterCriticalSection(JournalCS);
     try
-      JournalPath := JournalNameFor(DbPath);
-    finally LeaveCriticalSection(JournalCS); end;
-    JournalBytes := 0;
-    if not SnapshotStamp(DbPath, Size, TimeUtc, TimeLocal) then Exit;
-    try
-      F := TFileStream.Create(JournalNameFor(DbPath), fmCreate);
-      try
-        FillChar(H, SizeOf(H), 0);
-        H.Magic := JOURNAL_MAGIC;
-        H.Format := JOURNAL_FORMAT_SUM;
-        H.SnapSize := Size;
-        H.SnapTime := TimeUtc;
-        H.Written := NowUtc;
-        F.WriteBuffer(H, SizeOf(H));
-        JournalBytes := SizeOf(H);
-      finally F.Free; end;
-      { everything up to here is in the file the journal belongs to }
-      EnterCriticalSection(JournalCS);
-      try
+      if Problem = '' then
+      begin
+        JournalPath := JournalNameFor(DbPath);
+        { everything up to here is in the file the journal belongs to }
         JournalWriteFailed := False;
-      finally LeaveCriticalSection(JournalCS); end;
-    except
-      on E: Exception do SetJournalError(E.Message);
+      end
+      else
+        JournalPath := '';
+    finally LeaveCriticalSection(JournalCS); end;
+    if Problem <> '' then
+    begin
+      Problem := 'the journal could not be started again after a full write (' + Problem + '); the next full write starts it';
+      SetJournalError(Problem);
+      LogEvent(Problem);
     end;
   finally
     if Mine then
@@ -469,12 +486,8 @@ begin
               SaveFlushed[SaveFlushedCount] := i;
               Inc(SaveFlushedCount);
             end;
-            Rec := PackProfile(i);
-            if Rec <> '' then
-            begin
-              Rec := JournalRecord(JREC_PROFILE, Rec);
-              Out.Write(Rec[1], Length(Rec));
-            end;
+            Rec := JournalRecord(JREC_PROFILE, SharedPackData(Profiles[i], i));
+            Out.Write(Rec[1], Length(Rec));
           end;
           Inc(i);
         end;
@@ -534,11 +547,7 @@ begin
   GuardWorkerThread;
   Failed := False;
   try
-    if FPack then
-    begin
-      FData := PackJournal(2000, Ok);
-      Inc(JournalBytes, Length(FData));
-    end;
+    if FPack then FData := PackJournal(2000, Ok);
     if FData <> '' then
     begin
       { what was packed has lost its marks: if it cannot be written, only a full write keeps it }
@@ -551,10 +560,14 @@ begin
       begin
         F := TFileStream.Create(FPath, fmOpenWrite or fmShareDenyWrite);
         try
+          { what an append that failed (a full disk) left behind the last whole one goes: the replay
+            stops at a torn record, and nothing after it would count }
+          if F.Size > JournalBytes then F.Size := JournalBytes;
           F.Seek(0, soEnd);
           { raises when the disk takes less than all of it, where Write said nothing }
           F.WriteBuffer(FData[1], Length(FData));
         finally F.Free; end;
+        Inc(JournalBytes, Length(FData));
         Inc(JournalWrites);
       end;
     end;
@@ -607,9 +620,10 @@ end;
 { The script stops (a /recompile or the end of the server). True when everything that changed
   since the last full write is on its way to the journal - Cleanup waits for the journal
   thread, and the next start puts the journal on top of the file - so no full write is needed.
-  False when there is no journal, it is full, an earlier append failed, or not everything could
-  be taken: then the script writes the whole database. Should this last append fail, Cleanup
-  sees it (JournalWriteFailed) and writes the whole database itself. }
+  False when there is no journal, it is full, an earlier append failed, not everything could be
+  taken, or a full write runs, which starts the journal afresh at its end and throws this append
+  away: then the script writes the whole database. Should this last append fail, Cleanup sees it
+  (JournalWriteFailed) and writes the whole database itself. }
 function Journal_Final(): Boolean; cdecl;
 var
   T0: QWord;
@@ -620,6 +634,7 @@ begin
   Result := False;
   Mine := False;
   Started := False;
+  LastWrite := True;
   try
     try
       if ShuttingDown or LoadError or (Settings.JournalSeconds <= 0) then Exit;
@@ -643,13 +658,13 @@ begin
       until GetTickCount64 - T0 >= 3000;
       if not Mine then Exit;
       Buf := PackJournal(500, Ok);
-      Inc(JournalBytes, Length(Buf));
       StartBackground(TJournalThread.Create(Buf, Path, False));
       Started := True;
       if not Ok then Exit;
       if not GrabProfiles(500) then Exit;
       try
-        Result := (DirtyCount = 0) and not VerdictsDirty;
+        { under the lock the end of a full write marks what it missed (SaveFinished) }
+        Result := (DirtyCount = 0) and not VerdictsDirty and not SaveInProgress and not SaveWanted;
       finally UnlockProfiles; end;
     finally
       { the journal is free again when no thread took it over }
@@ -667,12 +682,12 @@ begin
   end;
 end;
 
-{ After the database is read, whatever the journal holds is put on top of it: those are the
-  changes that happened after the last full write, which a server killed at the wrong moment
-  would otherwise lose. A journal that belongs to another database is ignored, and a torn
-  record ends the replay - everything before it still counts. A record of the decisions holds
-  all of them and takes the place of those the file had (FreshVerdicts, VerdictN): they used to
-  go straight into memory, where the ones of the file were put over them again. }
+{ After the database is read, whatever the journal holds is put on top of it: those are the changes
+  that happened after the last full write, which a server killed at the wrong moment would otherwise
+  lose. A journal that belongs to another database is ignored, and a torn record ends the replay -
+  everything before it still counts. A record of the decisions holds all of them and takes the place
+  of those the file had (FreshVerdicts, VerdictN), not of those in memory: the ones of the file are
+  put over these afterwards. }
 function JournalReplay(const DbPath: string; var Fresh: TProfileArray;
   var FreshCount: Integer; var FreshVerdicts: TVerdictArray; var VerdictN: Integer): Integer;
 var
@@ -687,6 +702,16 @@ var
   Path: string;
   HasSum: Boolean;
   Sum: Cardinal;
+
+  { a journal written for another copy of the database says nothing about this one. The time is in
+    UTC; a journal of an older version holds the local time instead. }
+  function Fits: Boolean;
+  begin
+    Result := (F.Read(H, SizeOf(H)) = SizeOf(H)) and (H.Magic = JOURNAL_MAGIC) and
+      ((H.Format = JOURNAL_FORMAT) or (H.Format = JOURNAL_FORMAT_SUM)) and (H.SnapSize = Size) and
+      ((Abs(H.SnapTime - TimeUtc) <= 3.0 / 86400.0) or (Abs(H.SnapTime - TimeLocal) <= 3.0 / 86400.0));
+  end;
+
 begin
   Result := 0;
   Path := JournalNameFor(DbPath);
@@ -695,15 +720,17 @@ begin
   try
     F := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
     try
-      if F.Size < SizeOf(H) then Exit;
-      F.Read(H, SizeOf(H));
-      if (H.Magic <> JOURNAL_MAGIC) or
-         ((H.Format <> JOURNAL_FORMAT) and (H.Format <> JOURNAL_FORMAT_SUM)) then Exit;
+      if not Fits then
+      begin
+        { with the journal turned off an old one stays beside the file for good }
+        if Settings.JournalSeconds > 0 then
+        begin
+          SetJournalError('the journal beside the file belongs to another state of it and was not used');
+          LogEvent('the journal ' + Path + ' belongs to another state of the database file and was not used');
+        end;
+        Exit;
+      end;
       HasSum := H.Format = JOURNAL_FORMAT_SUM;
-      { a journal written for another copy of the database says nothing about this one. The
-        time is in UTC; a journal of an older version holds the local time instead. }
-      if H.SnapSize <> Size then Exit;
-      if (Abs(H.SnapTime - TimeUtc) > 3.0 / 86400.0) and (Abs(H.SnapTime - TimeLocal) > 3.0 / 86400.0) then Exit;
       while F.Position + 1 + SizeOf(Len) <= F.Size do
       begin
         F.Read(Kind, 1);
@@ -805,14 +832,15 @@ begin
   Result := PChar(TempStringResult);
 end;
 
-{ an admin picks one of the copies: it is put in place of the database and the server has to
-  be restarted to read it. The file that was there is never deleted, only moved aside - and its
-  journal with it (it used to be deleted, and the changes it held since the last full write of
-  that file were lost). The copy is made under a name of its own first, so a copy that fails
-  half way never leaves the server without its file. Only a copy of the list (ListBackupFiles):
-  the folder is shared with ZitroStats, whose files are no database of AntiFake. Not while a
-  full write or an append to the journal runs, and none of them starts until it is done
-  (RestoreRunning, the journal taken): they would put the memory over the copy a moment later. }
+{ an admin picks one of the copies: it is put in place of the database and the server has to be
+  restarted to read it. The file that was there is never deleted, only moved aside - and its journal
+  with it, which holds the changes since the last full write of that file. The copy is made under a
+  name of its own first, so a copy that fails half way never leaves the server without its file.
+  Only a copy of the list (ListBackupFiles): the folder is shared with ZitroStats, whose files are
+  no database of AntiFake. Not while a full write or an append to the journal runs, and none of them
+  starts until it is done (RestoreRunning, the journal taken): they would put the memory over the
+  copy a moment later. Nor while an account is being removed (/af_forget): the copy may still hold
+  it. }
 function Restore_Backup(Name: PChar): Boolean; cdecl;
 var
   Db, Wanted, Src, Aside, Tmp: string;
@@ -837,7 +865,7 @@ begin
     if not FileExists(Src) then Exit;
     EnterCriticalSection(JournalCS);
     try
-      if not RestoreRunning and not JournalBusy and not SaveInProgress then
+      if not RestoreRunning and not JournalBusy and not SaveInProgress and (ForgetBusy = 0) then
       begin
         RestoreRunning := True;
         JournalBusy := True;

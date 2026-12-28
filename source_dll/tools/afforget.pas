@@ -185,11 +185,11 @@ begin
     [Counts[0], Counts[1], Counts[2], Counts[3], Visits, Head.TimePlayed]);
 end;
 
-{ AF220-05: what says that a game server may still run, one line each - a server of 2.2.0 seen
-  lately in af_web_servers, a server that changed accounts lately (af_db_profiles, by the clock of
-  the database against the times the servers write: a server whose clock is behind the
-  database's is not seen here), and a server that joined the database and publishes nothing (one
-  before 2.2.0: the database cannot tell whether it runs); a retired one is gone }
+{ what says that a game server may still run, one line each - a server of 2.2.0 seen lately in
+  af_web_servers, a server that changed accounts lately (af_db_profiles, by the clock of the
+  database against the times the servers write: a server whose clock is behind the database's is not
+  seen here), and a server that joined the database and publishes nothing (one before 2.2.0: the
+  database cannot tell whether it runs); a retired one is gone }
 procedure RunningServers(C: TMyConnection; L: TStrings);
 var
   R: TMyResult;
@@ -250,6 +250,29 @@ begin
   end;
 end;
 
+{ The tables of Engine = mirror that hold something. They are named and never emptied here: another
+  server may still use them. }
+function MirrorTables(C: TMyConnection): string;
+const
+  TABLES: array[0..5] of string = ('af_profiles', 'af_other', 'af_visits', 'af_steam', 'af_links', 'af_geo');
+var
+  R: TMyResult;
+  k: Integer;
+begin
+  Result := '';
+  for k := 0 to High(TABLES) do
+    try
+      R := C.Query('SELECT 1 FROM ' + TABLES[k] + ' LIMIT 1');
+      try
+        if R.RowCount = 0 then Continue;
+      finally R.Free; end;
+      if Result <> '' then Result := Result + ', ';
+      Result := Result + TABLES[k];
+    except
+      { no such table }
+    end;
+end;
+
 function Forget: Integer;
 var
   Text: AnsiString;
@@ -262,6 +285,7 @@ var
   What, Name, SteamId, LastGame: string;
   k: Integer;
   Warnings: TStringList;
+  Old: string;
 begin
   Result := 1;
   if not ParseArgs then
@@ -283,7 +307,8 @@ begin
   if (S.MysqlEngine <> ENGINE_MYSQL) or (Trim(S.MysqlHost) = '') then
   begin
     Say('This settings.ini has no shared database (Engine = mysql with MysqlHost): ' + SettingsPath);
-    Say('With Engine = local or mirror the account is in the database file of the game server.');
+    Say('With Engine = local or mirror the game server removes the account itself: /af_forget #N, in the game or in ' +
+      'its console.');
     Exit(1);
   end;
   Id := Account + 1;
@@ -297,6 +322,7 @@ begin
       C.User := S.MysqlUser;
       C.Password := S.MysqlPassword;
       C.ServerPublicKey := S.MysqlServerKey;
+      C.KeySetting := 'MysqlServerKey';
       C.IOTimeoutMs := 30000;
       C.Connect;
       C.Exec('SET SESSION innodb_lock_wait_timeout = 30');
@@ -390,8 +416,12 @@ begin
         raise;
       end;
       Say(Format('Account #%d is forgotten (change %d of the database): every game server takes it at its next ' +
-        'start. The local copies (nickreg/backup/antifake-*.dat) keep it until they are rotated or deleted.',
-        [Account, NewSeq]));
+        'start.', [Account, NewSeq]));
+      Old := MirrorTables(C);
+      if Old <> '' then
+        Say('The tables of an earlier Engine = mirror hold accounts too: ' + Old + '. Empty the rows of every server ' +
+          'that does not use it any more.');
+      Say('Copies, logs and files put aside still hold it: README.md, Forgetting an account, step 7.');
       Result := 0;
     except
       on E: Exception do

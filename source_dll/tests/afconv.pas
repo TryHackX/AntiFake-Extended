@@ -89,6 +89,8 @@ var
   JournalFinal: TFlag;
   SaveFailed: TFlag;
   RestoreBackup: TRestore;
+  BackupList: TReport;
+  SaveRuns: TFlag;
   Mode: LongInt;
   SR: TSearchRec;
   BackDir: AnsiString;
@@ -98,7 +100,12 @@ var
   i, n, WasCount, Failures, Differ: LongInt;
   Snap1, Snap2: TStringList;
   L: TStringList;
+  Hold: TFileStream;
   Ok: Boolean;
+
+{$IFDEF WINDOWS}
+function LockFile(Handle: THandle; At, AtHigh, Count, CountHigh: LongWord): LongBool; stdcall; external 'kernel32.dll';
+{$ENDIF}
 
 procedure Check(const Name: string; Good: Boolean);
 begin
@@ -392,25 +399,54 @@ begin
   for k := 0 to OutCount(Slot) - 1 do Result := Result + StrPas(OutLine(Slot, k)) + #10;
 end;
 
+{ the settings of the checks of the journal and the copies }
+procedure Storage(JournalSeconds, BackupHours: LongInt);
+var
+  Ini: TStringList;
 begin
-  { started as the "curl" of the Steam checks below: with afconv-steam.json beside it a curl that
-    answers with that file (and the status 200), else a curl that never answers }
-  if ParamStr(1) = '-s' then
-  begin
-    Said := ExtractFilePath(ParamStr(0)) + 'afconv-steam.json';
-    if FileExists(Said) then
-    begin
-      Said := FileText(Said) + #10'200';
-      with THandleStream.Create(StdOutputHandle) do
-      try
-        WriteBuffer(Said[1], Length(Said));
-      finally Free; end;
-      Halt(0);
-    end;
-    Sleep(60000);
-    Halt(0);
-  end;
-  Failures := 0;
+  Ini := TStringList.Create;
+  try
+    Ini.Add('[Storage]');
+    Ini.Add('JournalSeconds = ' + IntToStr(JournalSeconds));
+    Ini.Add('BackupHours = ' + IntToStr(BackupHours));
+    Ini.SaveToFile(IniPath);
+  finally Ini.Free; end;
+  LoadIni(PChar(IniPath));
+end;
+
+procedure FullWrite;
+begin
+  StartSave(PChar(VisDb));
+  WaitSave;
+end;
+
+procedure Reload;
+begin
+  StartLoad(PChar(VisDb));
+  WaitLoad;
+end;
+
+{ a visit of the first account from this address }
+procedure Visit0(const IP: AnsiString);
+begin
+  VisitNote(0, PChar('Visitor0'), PChar('HW-VIS-0'), PChar(IP), 60);
+end;
+
+{ what changed goes into the journal }
+procedure Flush;
+var
+  k, Was: LongInt;
+begin
+  Was := FileLen(VisJrn);
+  JournalFlush();
+  k := 0;
+  while (k < 100) and (FileLen(VisJrn) = Was) do begin Sleep(20); Inc(k); end;
+  Sleep(100);
+end;
+
+{ the library, as a start of the server loads it }
+procedure OpenLib;
+begin
   Lib := LoadLibrary(ParamStr(1));
   if Lib = NilHandle then begin WriteLn('no library'); Halt(1); end;
   StartLoad := TPathProc(GetProcedureAddress(Lib, 'Start_Load_Binary'));
@@ -458,6 +494,30 @@ begin
   JournalFinal := TFlag(GetProcedureAddress(Lib, 'Journal_Final'));
   SaveFailed := TFlag(GetProcedureAddress(Lib, 'Is_Save_Error'));
   RestoreBackup := TRestore(GetProcedureAddress(Lib, 'Restore_Backup'));
+  BackupList := TReport(GetProcedureAddress(Lib, 'Get_Backup_List'));
+  SaveRuns := TFlag(GetProcedureAddress(Lib, 'Is_Save_In_Progress'));
+end;
+
+begin
+  { started as the "curl" of the Steam checks below: with afconv-steam.json beside it a curl that
+    answers with that file (and the status 200), else a curl that never answers }
+  if ParamStr(1) = '-s' then
+  begin
+    Said := ExtractFilePath(ParamStr(0)) + 'afconv-steam.json';
+    if FileExists(Said) then
+    begin
+      Said := FileText(Said) + #10'200';
+      with THandleStream.Create(StdOutputHandle) do
+      try
+        WriteBuffer(Said[1], Length(Said));
+      finally Free; end;
+      Halt(0);
+    end;
+    Sleep(60000);
+    Halt(0);
+  end;
+  Failures := 0;
+  OpenLib;
 
   Old := ParamStr(2);
   New1 := ChangeFileExt(Old, '') + '-converted.dat';
@@ -573,8 +633,8 @@ begin
   StartTask(1, TASK_VISITS, 0, SORT_LATEST_DOWN, -1, 0, PChar('2026-02-31..2026-03-01'), False, False,
     False, False, False);
   Check('a range with a day that does not exist still gets an answer', WaitTask(1, 5000));
-  { AF-21: the command refuses it, half a range and a range back to front, and says how a time is
-    said - they used to count the whole history; AF-30: the range after a country counts }
+  { the command refuses it, half a range and a range back to front, and says how a time is said; the
+    range after a country counts }
   Said := Ask(2, 'visitsof', 'PL 2026-02-31..2026-03-01', True);
   Check('a range with a day that does not exist is refused with an example',
     (Pos('No such time: 2026-02-31..2026-03-01.', Said) > 0) and (Pos('range = 7d', Said) > 0));
@@ -765,7 +825,88 @@ begin
   WaitSave;
   Check('and no full write goes over it afterwards', SaveFailed() and (FileText(VisDb) = Before1));
   DeleteFile(BackDir + PathDelim + 'zitrostats-20260101-000000.dat');
+
+  { a journal that was turned off: what the stop before it wrote counts, and the old one that stays
+    beside the file is no problem to tell about. Turned on again it is. }
+  Storage(5, 0);
+  Reload;
+  FullWrite;
+  V1 := VisitCount(0);
+  Visit0('10.3.0.1');
+  Ok := JournalFinal();
+  Sleep(300);
+  Storage(0, 0);
+  Reload;
+  Check('changes only the journal has count also when it is off at the next start', Ok and (VisitCount(0) = V1 + 1));
+  FullWrite;
+  Reload;
+  Check('and an old journal is left out without a word then', FileExists(VisJrn) and (VisitCount(0) = V1 + 1) and
+    (Pos('last problem', StrPas(JournalStatus())) = 0));
+  Storage(5, 0);
+  Reload;
+  Said := StrPas(JournalStatus());
+  Check('with the journal on that is said (' + Said + ')', (VisitCount(0) = V1 + 1) and (Pos('belongs to another state', Said) > 0));
+
+  { a journal another program holds when a full write starts it again: the old one would take the
+    changes after that, and the next start would leave it out }
+  FullWrite;
+  Hold := TFileStream.Create(VisJrn, fmOpenRead or fmShareDenyNone);
+  FullWrite;
+  Hold.Free;
+  V1 := VisitCount(0);
+  Visit0('10.3.1.1');
+  JournalFlush();
+  Sleep(200);
+  Said := StrPas(JournalStatus());
+  Check('a journal that is held at a full write is not started, and that is said (' + Said + ')',
+    Pos('could not be started', Said) > 0);
+  Ok := JournalFinal();
+  Check('the end of the script asks for a full write then', not Ok);
+  if not Ok then FullWrite else Sleep(300);
+  Reload;
+  Check('and nothing is lost', VisitCount(0) = V1 + 1);
+  { held for a moment only; the visit before it makes the file longer, so the old journal does not fit it }
+  FullWrite;
+  V1 := VisitCount(0);
+  Visit0('10.3.2.1');
+  Hold := TFileStream.Create(VisJrn, fmOpenRead or fmShareDenyNone);
+  StartSave(PChar(VisDb));
+  Sleep(150);
+  Hold.Free;
+  WaitSave;
+  Visit0('10.3.2.2');
+  Ok := JournalFinal();
+  Sleep(300);
+  Reload;
+  Check('one that is held for a moment is tried again', Ok and (VisitCount(0) = V1 + 2));
+
+  { an append that a full disk stopped half way leaves a piece of a record }
+  FullWrite;
+  V1 := VisitCount(0);
+  Visit0('10.3.3.1');
+  Flush;
+  PutFile(VisJrn, FileText(VisJrn) + #1 + IntBytes(5000) + 'half');
+  Visit0('10.3.4.1');
+  Flush;
+  Reload;
+  Check('what is written after a torn record is read again', VisitCount(0) = V1 + 2);
+
+  { the daily copy, and one that cannot be read to its end }
+  Storage(5, 24);
   DeleteFile(BackDir + PathDelim + 'antifake-20260101-000000.dat');
+  FullWrite;
+  Said := StrPas(BackupList());
+  Check('a full write makes the copy of the day (' + Said + ')', (Pos('antifake-', Said) = 1) and
+    (FileText(BackDir + PathDelim + Said) = FileText(VisDb)) and not FileExists(BackDir + PathDelim + 'antifake-copy.tmp'));
+{$IFDEF WINDOWS}
+  Before1 := FileText(VisDb);
+  Hold := TFileStream.Create(BackDir + PathDelim + Said, fmOpenRead or fmShareDenyNone);
+  Check('a copy that cannot be read to its end is not put back', LockFile(Hold.Handle, 100, 0, 1, 0) and
+    not RestoreBackup(PChar(Said)) and (FileText(VisDb) = Before1));
+  Hold.Free;
+  PutFile(VisDb, Before1);
+{$ENDIF}
+  DeleteFile(BackDir + PathDelim + Said);
   RemoveDir(BackDir);
 
   { Steam names with MysqlCodepage = 1250: kept in the bytes of 1250 and shown in them. A second
@@ -836,6 +977,46 @@ begin
   Check('the end does not wait for a question to Steam that hangs (' + IntToStr(Took) + ' ms)',
     Took < 5000);
   UnloadLibrary(Lib);
+
+{$IFDEF WINDOWS}
+  { The end of the server while a full write runs. The handle on the file holds the write where it
+    has everything and waits to take the place of the file (up to 0.4 s, so it is tried until the
+    write still ran after Journal_Final). What the script does then: a full write when Journal_Final
+    says so, and Cleanup. }
+  OpenLib;
+  Storage(5, 0);
+  Reload;
+  FullWrite;
+  n := 0;
+  repeat
+    Inc(n);
+    V1 := ProfileCount();
+    Hold := TFileStream.Create(VisDb, fmOpenRead or fmShareDenyNone);
+    StartSave(PChar(VisDb));
+    Sleep(100);
+    LoginPlayer(PChar('Late' + IntToStr(n)), PChar(''), PChar('HW-LATE-' + IntToStr(n)), PChar('10.2.0.1'), True);
+    SetVerdict(0, V1, 3, PChar('late'));
+    Ok := JournalFinal();
+    if not SaveDone() then Break;
+    Hold.Free;
+    WaitSave;
+  until n = 20;
+  if not Ok then StartSave(PChar(VisDb));
+  Hold.Free;
+  i := 0;
+  while (i < 200) and SaveRuns() do begin Sleep(10); Inc(i); end;
+  Took := GetTickCount64;
+  Cleanup();
+  Took := GetTickCount64 - Took;
+  UnloadLibrary(Lib);
+  OpenLib;
+  Storage(5, 0);
+  Reload;
+  Check('an account and a decision made while the last full write ran are there after the stop (' + IntToStr(Took) +
+    ' ms, round ' + IntToStr(n) + ')', (n < 20) and (ProfileCount() = V1 + 1) and (Pos('3|late|', StrPas(GetVerdict(0, V1))) = 1));
+  Cleanup();
+  UnloadLibrary(Lib);
+{$ENDIF}
   { what the restore check moved aside }
   L := TStringList.Create;
   try

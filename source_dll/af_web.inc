@@ -1,5 +1,5 @@
 { ---------------------------------------------------------------------------------------
-  AntiFake Extended - a website beside the shared database (2.2.0).
+  AntiFake Extended - a website beside the shared database.
 
   With Engine = mysql every server publishes its state in af_web_servers (version, name, port,
   its limits of how long the data is kept, settings.ini as JSON and a short status) and reads the
@@ -69,13 +69,13 @@ type
   end;
 
   { an answer the database did not take (WebAnswer failed): written again at every exchange and
-    at the stop, so a request is never left "running" until the next start (AF220-06) }
+    at the stop, so a request is never left "running" until the next start }
   TWebUnanswered = record
     Id: Int64;
     Res, Changes: string;
   end;
 
-  { AF220-03: what this server knows of the writes of another one (WebPeerQuiet) }
+  { what this server knows of the writes of another one (WebPeerQuiet) }
   TWebPeerMark = record
     Id: Integer;
     Seq: Int64;                   { its changes up to this number of the database are accounted for }
@@ -323,9 +323,9 @@ begin
   for k := 0 to High(WebWarned) do WebWarned[k] := False;
 end;
 
-{ A server a website retired (WebRetireRequest) that runs again counts again. Tried at the start
-  and then at every exchange until it worked: once it failed (a lock), the server stayed retired
-  for the whole run and the others cut without its limits (AF220-04). }
+{ A server a website retired (WebRetireRequest) that runs again counts again. Tried at the start and
+  then at every exchange until it works: one that stayed retired for the whole run, because one try
+  failed (a lock), would have the others cut without its limits. }
 procedure WebUnretire(C: TMyConnection);
 begin
   try
@@ -400,9 +400,8 @@ begin
   end;
 end;
 
-{ AF-24: the answered requests older than a year go, the oldest first, AFW_TIDY_ROWS every
-  AFW_TIDY_MS - a backlog and the ones that come of age while the server runs alike (it was
-  1000 once after a start, and the rest waited for the next one) }
+{ The answered requests older than a year go, the oldest first, AFW_TIDY_ROWS every AFW_TIDY_MS: a
+  backlog and the ones that come of age while the server runs alike. }
 procedure WebTidyAnswers(C: TMyConnection);
 begin
   if (WebTidyAt <> 0) and (GetTickCount64 - WebTidyAt < AFW_TIDY_MS) then Exit;
@@ -431,15 +430,14 @@ begin
   WebPeerMarks[Result].Told := False;
 end;
 
-{ AF220-03: True when a server whose row in af_web_servers has gone quiet still changes accounts -
-  it went back to a version before 2.2.0, or its website part fails - so the limits it published
-  are not the ones it cuts by, and count as not published. While its row is fresh, every change
-  up to the newest number of the database (Top) is its own as published; once the row is
-  AFW_QUIET_SECS old, a change of an account by it after that is looked for (only the changes
-  since the last look, through the index of seq), and a server whose row is still old
-  AFW_QUIET_CONFIRM_MS after one was found is quiet. A server that stopped wrote its last changes
-  while its row was fresh; one that starts again publishes within seconds of its first change.
-  Age < 0: the row has no time. }
+{ True when a server whose row in af_web_servers has gone quiet still changes accounts - it went
+  back to a version before 2.2.0, or its website part fails - so the limits it published are not the
+  ones it cuts by, and count as not published. While its row is fresh, every change up to the newest
+  number of the database (Top) is its own as published; once the row is AFW_QUIET_SECS old, a change
+  of an account by it after that is looked for (only the changes since the last look, through the
+  index of seq), and a server whose row is still old AFW_QUIET_CONFIRM_MS after one was found is
+  quiet. A server that stopped wrote its last changes while its row was fresh; one that starts again
+  publishes within seconds of its first change. Age < 0: the row has no time. }
 function WebPeerQuiet(C: TMyConnection; Id: Integer; Age, Top: Int64): Boolean;
 var
   M: Integer;
@@ -580,7 +578,7 @@ begin
       N := -1;
       for j := 0 to High(PubIds) do
         if PubIds[j] = Id then N := j;
-      { a row a server left behind when it went back to an older version counts as none (AF220-03) }
+      { a row a server left behind when it went back to an older version counts as none }
       if (N < 0) or not RetParse(PubText[N], V) or WebPeerQuiet(C, Id, PubAge[N], Top) then
       begin
         if (Hold = 0) or (Id < Hold) then Hold := Id;
@@ -594,7 +592,7 @@ begin
         if (RetMoreKept(Key, Own, Own) <> RetMoreKept(Key, V[Key], V[Key])) and not WebWarned[Key] then
         begin
           WebWarned[Key] := True;
-          Name := Format('%s is %d here and %d on server %d; the cleanup of every 2.2.0 server keeps the most of them',
+          Name := Format('%s is %d here and %d on server %d; the cleanup of every server of this database keeps the most of them',
             [RET_KEYS[Key], Own, V[Key], Id]);
           Notice(MAX_SLOTS, Settings.ColWarn, 'AntiFake: ' + Name);
           LogEvent('shared database: ' + Name);
@@ -670,8 +668,8 @@ begin
   end;
   LoadSettingsText(NewText, Fresh, Bad, Unknown);
   if not AfParseChanges(Payload, Shared, Settings.WebRetentionFloor, Ch, Parsed) then Ch := nil;
-  { AF220-07: the values the file had by hand, not in use since the start, come into use with the
-    change as well - said in the log and to the admins like the change itself }
+  { the values the file had by hand, not in use since the start, come into use with the change as
+    well - said in the log and to the admins like the change itself }
   Also := '';
   for k := 0 to High(AF_SETTINGS_ALLOWED) do
     if AfSetGet(Settings, k) <> AfSetGet(Fresh, k) then
@@ -1216,10 +1214,10 @@ begin
   SetLength(WebPending, n);
 end;
 
-{ AF220-06: the last exchanges of a stop have no round of the website, so a decision this server
-  took and has just sent was answered "unknown" at its next start, and an answer kept for later
-  was lost: both are written now, on the connection of that exchange, after its push went
-  through. }
+{ The last exchanges of a stop have no round of the website: the answer to a decision this server
+  took and has just sent, and the answers kept for later, are written here, on the connection of
+  that exchange, after its push went through. Left for the next start, the first would be "unknown"
+  and the others lost. }
 procedure WebLastAnswers(C: TMyConnection);
 begin
   try
@@ -1247,8 +1245,8 @@ begin
       MyStr('refused: expired: no game server took it within an hour') +
       ' WHERE applied_at IS NULL AND result IS NULL AND server_id IN (0, ' + WebSid + ') AND ' +
       'created_at < NOW() - INTERVAL 1 HOUR LIMIT ' + IntToStr(AFW_EXPIRE_MAX));
-    { AF220-02: one for another server that has not been seen for an hour - stopped, retired, of
-      an older version, or a number no server has - waited for ever }
+    { one for another server that has not been seen for an hour - stopped, retired, of an older
+      version, or a number no server has - would wait for ever }
     C.Exec('UPDATE af_web_requests r SET r.applied_at = NOW(), r.taken_by = ' + WebSid + ', r.result = CONCAT(' +
       MyStr('refused: expired: game server ') + ', r.server_id, ' + MyStr(' does not answer') + ') WHERE ' +
       'r.applied_at IS NULL AND r.result IS NULL AND r.server_id NOT IN (0, ' + WebSid + ') AND ' +
@@ -1411,7 +1409,7 @@ begin
   AfSettingsFileState(Path, LoadedHash);
   Stamp := WebFileStampOf(Path);
   if Path = '' then Exit;
-  { the [Website] values in use are in it too (AF220-07) }
+  { the [Website] values in use are in it too }
   Key := Stamp + '|' + LoadedHash + '|' + IntToStr(SettingsGen) + '|' + IntToStr(Ord(Settings.WebState)) +
     IntToStr(Ord(Settings.WebSettings)) + IntToStr(Ord(Settings.WebVerdicts)) + '|' + IntToStr(Settings.WebRetentionFloor);
   if (Key = WebJsonKey) and (WebJsonCache <> '') then
@@ -1494,10 +1492,10 @@ begin
   end;
 end;
 
-{ AF-08: the addresses whose place the cleanup forgot go out of af_db_geo too, AFW_GEO_BATCH at a
-  time - unless another server looked one up since (its time is newer than the limit). AF-23: a
-  batch holds addresses of one limit (the one of their run), and the limit is checked against
-  the rules of now: kept longer now, the earlier limit of now; held, nothing goes yet. }
+{ The addresses whose place the cleanup forgot go out of af_db_geo too, AFW_GEO_BATCH at a time -
+  unless another server looked one up since (its time is newer than the limit). A batch holds
+  addresses of one limit (the one of their run), and the limit is checked against the rules of now:
+  kept longer now, the earlier limit of now; held, nothing goes yet. }
 procedure WebForgetGeo(C: TMyConnection);
 var
   Batch: TStringList;

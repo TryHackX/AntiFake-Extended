@@ -342,7 +342,7 @@ end;
 { a login of the user of the test after FLUSH PRIVILEGES, which empties the cache of
   caching_sha2_password: the login takes the full path, with the password encrypted by RSA.
   '' when it worked, else what went wrong }
-function FullLogin(const Key: AnsiString): AnsiString;
+function FullLogin(const Key: AnsiString; const Host: AnsiString = ''): AnsiString;
 var
   T: TMyConnection;
 begin
@@ -350,6 +350,8 @@ begin
   T := Conn;
   try
     T.ServerPublicKey := Key;
+    T.KeySetting := 'MysqlServerKey';
+    if Host <> '' then T.Host := Host;
     try
       T.Connect;
       Result := '';
@@ -363,7 +365,7 @@ end;
 
 procedure KeyChecks;
 var
-  Pem, Plugin, Path: AnsiString;
+  Pem, Plugin, Path, Why: AnsiString;
   R: TMyResult;
   Flag: Boolean;
 begin
@@ -400,7 +402,18 @@ begin
     Text := Pem;
     SaveToFile(Path);
   finally Free; end;
-  Check('the full path without a key given: the server is asked for its key, as before', FullLogin('') = '');
+  if Copy(ParamStr(3), 1, 4) = '127.' then
+  begin
+    Check('the full path without a key given: a server on this machine is asked for its key', FullLogin('') = '');
+    { a name that leads to this machine and does not say so }
+    Why := FullLogin('', 'localhost.');
+    if Pos('cannot reach', Why) > 0 then WriteLn('       (no way to this machine by another name: ', Why, ')')
+    else
+    begin
+      Check('one on another machine is not, and the message names the setting', Pos('set MysqlServerKey to', Why) > 0);
+      Check('with its key given it logs in', FullLogin(Pem, 'localhost.') = '');
+    end;
+  end;
   Check('with the key of the server given as text the full path logs in', FullLogin(Pem) = '');
   Check('with the path of its file too', FullLogin(Path) = '');
   Check('with another key given the login fails: the given key is used, never one the server sends',

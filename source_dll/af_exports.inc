@@ -6,17 +6,8 @@
   names itself in the log (ExportFailed).
   --------------------------------------------------------------------------------------- }
 
-{ Engine = mysql with a database named: the account numbers belong to the shared database, also
-  in a run that started without it (the database did not answer and antifake.shared was missing),
-  so no account is emptied by the cleanup and no emptied number is given to somebody else }
-function SharedEngine: Boolean;
-begin
-  Result := SharedOn or ((Settings.MysqlEngine = ENGINE_MYSQL) and (Trim(Settings.MysqlHost) <> ''));
-end;
-
-{ settings.ini. 2.2.0 reads its bytes itself, for the hash a website compares before a change,
-  and gives them to the parser of af_settings.inc, which splits and reads them exactly as 2.1.1
-  read the file. }
+{ settings.ini: its bytes are read here, for the hash a website compares before a change, and given
+  to the parser of af_settings.inc. }
 function Load_Settings(Path: PChar): Boolean; cdecl;
 var
   Bad, Unknown: Integer;
@@ -48,7 +39,8 @@ begin
       Settings.Message := Settings.Message + '; ' + Settings.Setup + ': this run works on the file alone, nothing is ' +
         'cut, and a shared database gets nothing from it';
     if Settings.NotKeys <> '' then Settings.Message := Settings.Message + '; not a key: ' + Settings.NotKeys;
-    { AF-01: the limits of keeping data that are empty or wrong, by name: nothing is cut until they are fixed }
+    { the limits of keeping data that are empty or wrong, by name: nothing is cut until they are
+      fixed }
     if Settings.RetBad <> [] then
       Settings.Message := Settings.Message + '; no valid value for ' + RetBadText(Settings) + ': trimming paused';
     Result := True;
@@ -213,6 +205,7 @@ begin
   try
     if LoadInProgress then Exit;
     LoadInProgress := True; LoadComplete := False; LoadError := False; LoadFailed := False;
+    LastWrite := False;
     { a database read now may bring profiles that were emptied before }
     EmptyScanNeeded := True;
     { the last load has finished its work (LoadInProgress went down at its end): this waits
@@ -272,7 +265,7 @@ begin
   end;
 end;
 
-{ the list of exports is in af_main.pas; this one came with the /recompile notice }
+{ the other exports are listed in af_main.pas }
 exports
   Get_Load_Millis;
 
@@ -388,11 +381,12 @@ begin
 end;
 
 { The play time goes into the journal like a login, so a server that stops without a full write
-  loses a minute of it at most. The game thread calls this every minute for every player, and
-  at a change of team and at a leave: it never waits more than a moment for the lock. When a
-  worker holds the profiles longer, the seconds wait in a short list (QueuePlayTime) and go in
-  as soon as anybody takes the profiles - nothing is lost and the script need not ask again.
-  Only when 64 accounts are waiting at once does it wait for the lock after all. }
+  loses a minute of it at most. The scripts before 2.2.1 call this every minute for every player,
+  and at a change of team and at a leave (the script of today sends Add_Time_Sample): it never
+  waits more than a moment for the lock. When a worker holds the profiles longer, the seconds wait
+  in a short list (QueuePlayTime) and go in as soon as anybody takes the profiles - nothing is
+  lost and the script need not ask again. Only when 64 accounts are waiting at once does it wait
+  for the lock after all. }
 procedure Add_Profile_Time(Index, TimePlayed, TimeSpectator: Integer); cdecl;
 begin
   try
@@ -410,35 +404,6 @@ begin
   end;
 end;
 
-{ by the place of the entry in its list; the script uses Update_Other_Time_Value }
-procedure Update_Other_Time(Index, Kind, SubIndex, TimePlayed, TimeSpectator: Integer); cdecl;
-var
-  Hit: Boolean;
-begin
-  try
-    LockProfiles;
-    try
-      if (Index < 0) or (Index >= ProfileCount) then Exit;
-      SharedTouch(Index);
-      Hit := False;
-      case Kind of
-        KIND_NAME: if (SubIndex >= 0) and (SubIndex < Length(Profiles[Index].OtherNames)) then begin Inc(Profiles[Index].OtherNames[SubIndex].TimePlayed, TimePlayed); Inc(Profiles[Index].OtherNames[SubIndex].TimeOnSpectator, TimeSpectator); Profiles[Index].OtherNames[SubIndex].LastUsedDate := Now; Hit := True; end;
-        KIND_STEAM: if (SubIndex >= 0) and (SubIndex < Length(Profiles[Index].OtherSteams)) then begin Inc(Profiles[Index].OtherSteams[SubIndex].TimePlayed, TimePlayed); Inc(Profiles[Index].OtherSteams[SubIndex].TimeOnSpectator, TimeSpectator); Profiles[Index].OtherSteams[SubIndex].LastUsedDate := Now; Hit := True; end;
-        KIND_HWID: if (SubIndex >= 0) and (SubIndex < Length(Profiles[Index].OtherHWIDs)) then begin Inc(Profiles[Index].OtherHWIDs[SubIndex].TimePlayed, TimePlayed); Inc(Profiles[Index].OtherHWIDs[SubIndex].TimeOnSpectator, TimeSpectator); Profiles[Index].OtherHWIDs[SubIndex].LastUsedDate := Now; Hit := True; end;
-        KIND_IP: if (SubIndex >= 0) and (SubIndex < Length(Profiles[Index].OtherIPs)) then begin Inc(Profiles[Index].OtherIPs[SubIndex].TimePlayed, TimePlayed); Inc(Profiles[Index].OtherIPs[SubIndex].TimeOnSpectator, TimeSpectator); Profiles[Index].OtherIPs[SubIndex].LastUsedDate := Now; Hit := True; end;
-      end;
-      { a place that is not in the list changed nothing, and nothing goes into the journal }
-      if Hit then MarkDirty(Index);
-    finally UnlockProfiles; end;
-  except
-    ExportFailed('Update_Other_Time');
-  end;
-end;
-
-{ the same, but the entry is found by what it says instead of by its place in the list: the
-  list moves when something is rolled back or thrown away by the cleanup, and the play time
-  used to land on a different name, computer or address }
-{ called from the game thread every minute: it may give up rather than wait }
 { the seconds of the entry that says V, played until At; the caller holds ProfilesCritSec }
 procedure AddOtherTime(var Arr: TBinaryOtherDataArray; const V: string; Played, Spectator: Integer; At: Double);
 var
@@ -455,6 +420,9 @@ begin
     end;
 end;
 
+{ The same for one entry of an account, found by what it says: its place in the list changes when
+  something is taken back or thrown away by the cleanup. For the scripts before 2.2.1 and the
+  tests, like Add_Profile_Time. }
 procedure Update_Other_Time_Value(Index, Kind: Integer; Value: PChar; TimePlayed, TimeSpectator: Integer); cdecl;
 var
   V: string;
@@ -480,7 +448,7 @@ begin
   end;
 end;
 
-{ AF-11: a sample of Add_Time_Sample, into the account; the caller holds ProfilesCritSec }
+{ a sample of Add_Time_Sample, into the account; the caller holds ProfilesCritSec }
 procedure ApplyTimeSample(const S: TPendingSample);
 begin
   if (S.Index < 0) or (S.Index >= ProfileCount) then Exit;
@@ -492,12 +460,12 @@ begin
   NoteVisitLocked(S.Index, S.VisitName, S.Hwid, S.IP, S.Played + S.Spectator, S.At, S.Conf, S.Flags, S.Country);
 end;
 
-{ AF-11: one sample of the play time of a player (every minute, at a change of team, at a leave)
-  in one call: the seconds of the account, of the name, Steam id, computer and address the last
-  login wrote, and the visit under VisitName. The game thread waits 20 ms at most for the
-  location and the lock together; when a worker holds the profiles longer, the sample waits
-  whole, with its moment, and goes in when anybody takes the profiles next (64 at most: then it
-  waits for the lock after all). Play and spectating stay apart. }
+{ One sample of the play time of a player (every minute, at a change of team, at a leave) in one
+  call: the seconds of the account, of the name, Steam id, computer and address the last login
+  wrote, and the visit under VisitName. The game thread waits 20 ms at most for the location and the
+  lock together; when a worker holds the profiles longer, the sample waits whole, with its moment,
+  and goes in when anybody takes the profiles next (64 at most: then it waits for the lock after
+  all). Play and spectating stay apart. }
 procedure Add_Time_Sample(Index: Integer; Name, Steam, Hwid, IP, VisitName: PChar; TimePlayed, TimeSpectator: Integer); cdecl;
 var
   S: TPendingSample;
@@ -540,32 +508,6 @@ begin
     finally UnlockProfiles; end;
   except
     ExportFailed('Add_Time_Sample');
-  end;
-end;
-
-{ the newest account whose name holds the text. It reads every account; nothing in the script
-  asks for it (the tests do), and the commands find names on their workers. }
-function Find_Profile_By_Name(Name: PChar): Integer; cdecl;
-var
-  i: Integer;
-  S: string;
-begin
-  Result := -1;
-  try
-    S := string(Name);
-    if S = '' then Exit;
-    LockProfiles;
-    try
-      for i := ProfileCount - 1 downto 0 do
-        if ContainsText(GetProfileActiveName(i), S) then
-        begin
-          Result := i;
-          Exit;
-        end;
-    finally UnlockProfiles; end;
-  except
-    ExportFailed('Find_Profile_By_Name');
-    Result := -1;
   end;
 end;
 
@@ -615,9 +557,9 @@ const
   { the address of the demo recorder of a server (AutoRecord = 1 in server.ini) }
   RECORDER_IP = '0.0.0.0';
 
-{ 2.2.0: the demo recorder sits in a slot as a human player ("DEMO") with the Steam id of the
-  server, no computer and the address 0.0.0.0. Both together, never the name: no real client
-  joins from 0.0.0.0, and every real client has a computer. }
+{ The demo recorder sits in a slot as a human player ("DEMO") with the Steam id of the server, no
+  computer and the address 0.0.0.0. Both together, never the name: no real client joins from
+  0.0.0.0, and every real client has a computer. }
 function IsRecorderLogin(const Hwid, IP: string): Boolean;
 begin
   Result := (IP = RECORDER_IP) and (Hwid = '');
@@ -673,8 +615,8 @@ var
 begin
   Result := -1;
   try
-    { an entry keeps MAX_STRING_LEN letters: a longer value was stored cut, never matched the
-      whole one again and made a new entry at every join }
+    { an entry keeps MAX_STRING_LEN letters: a longer value, stored cut, would never match the whole
+      one again and make a new entry at every join }
     SName := Copy(string(Name), 1, MAX_STRING_LEN);
     SSteam := Copy(string(SteamID), 1, MAX_STRING_LEN);
     SHWID := Copy(string(HWID), 1, MAX_STRING_LEN);
@@ -685,13 +627,13 @@ begin
     LoginResult_Flags := 0; LoginResult_NameIdx := -1; LoginResult_SteamIdx := -1; LoginResult_HWIDIdx := -1; LoginResult_IPIdx := -1;
     LoginRestIdx := -1;
     LoginRest[KIND_NAME] := ''; LoginRest[KIND_STEAM] := ''; LoginRest[KIND_HWID] := ''; LoginRest[KIND_IP] := '';
-    { 2.2.0: the demo recorder of the server (no computer, the address 0.0.0.0, which no real
-      client joins from) never gets an account; the script leaves it out as well (IsDemoRecorder) }
+    { the demo recorder of the server (no computer, the address 0.0.0.0, which no real client joins
+      from) never gets an account; the script leaves it out as well (IsDemoRecorder) }
     if IsRecorderLogin(SHWID, SIP) then Exit;
     LockProfiles;
     try
-      { the Steam account and the computer are looked up in the sorted indexes: a join used to
-        read every profile and every entry of it, on the game thread and under the lock }
+      { the Steam account and the computer are looked up in the sorted indexes: this runs on the
+        game thread and under the lock, no place to read every profile and every entry of it }
       FoundIdx := -1;
       if SSteam <> '' then begin
         j := IndexFirst(SteamIndex, SSteam);
@@ -716,7 +658,7 @@ begin
         end;
         if FoundIdx < 0 then begin
           Inc(ProfileCount);
-          { the list grows by a quarter: by 100 it was moved (megabytes of it, on the game
+          { the list grows by a quarter: by 100 it would be moved (megabytes of it, on the game
             thread) at every hundredth new player }
           if ProfileCount > Length(Profiles) then
             SetLength(Profiles, ProfileCount + ProfileCount div 4 + 100);
@@ -729,7 +671,7 @@ begin
         SetLength(Profiles[FoundIdx].OtherHWIDs, 0); SetLength(Profiles[FoundIdx].OtherIPs, 0);
         SetLength(Profiles[FoundIdx].Visits, 0);
         FillChar(Profiles[FoundIdx].Steam, SizeOf(TSteamInfo), 0);
-        { AF-27: nor a decision about the number left over from before (Engine = local or mirror;
+        { nor a decision about the number left over from before (Engine = local or mirror;
           with the shared database a number is never given again) }
         ForgetVerdictsOf(FoundIdx);
         Profiles[FoundIdx].Profile.RegisterTime := Now;
@@ -850,11 +792,11 @@ begin
   if Best >= 0 then Result := GetOtherDataString(Arr[Best]);
 end;
 
-{ AF-17: a correction moved a player into ProfileIdx. Login_Player has counted there the values it
-  added or that were not the active ones; this counts the ones that were active there (LoginRest),
-  so every value of the login is counted exactly once - a second Login_Player with IncLoginCount
-  counted the first ones twice. Only right after the Login_Player that found ProfileIdx. The
-  number of values counted. }
+{ A correction moved a player into ProfileIdx. Login_Player has counted there the values it added or
+  that were not the active ones; this counts the ones that were active there (LoginRest), so every
+  value of the login is counted exactly once (a second Login_Player with IncLoginCount would count
+  the first ones twice). Only right after the Login_Player that found ProfileIdx. The number of
+  values counted. }
 function Count_Login_Rest(ProfileIdx: Integer): Integer; cdecl;
 var
   k: Integer;
@@ -881,7 +823,7 @@ begin
   end;
 end;
 
-{ AF-18: after an entry went out, the newest one left carries the mark of the last use again -
+{ After an entry went out, the newest one left carries the mark of the last use again -
   exactly one in a list that is not empty, as before the login that added the other (its date and
   count were never touched by it). The caller holds ProfilesCritSec. }
 procedure MarkLastUsedNewest(var Arr: TBinaryOtherDataArray);
@@ -974,11 +916,9 @@ begin
          end;
       end;
 
-      { the counts in the header follow the lists (a Dec of a count that was already 0 made
-        it 65535) }
-      Profiles[ProfileIdx].Profile.OtherNamesCount := Length(Profiles[ProfileIdx].OtherNames);
-      Profiles[ProfileIdx].Profile.OtherHWIDsCount := Length(Profiles[ProfileIdx].OtherHWIDs);
-      Profiles[ProfileIdx].Profile.OtherIPsCount := Length(Profiles[ProfileIdx].OtherIPs);
+      { the counts in the header follow the lists (a Dec of a count that is 0 already would make it
+        65535) }
+      CountOthers(Profiles[ProfileIdx], Profiles[ProfileIdx].Profile);
 
       if (SName <> '') and (GetProfileActiveName(ProfileIdx) = SName) then
       begin
@@ -1011,7 +951,7 @@ var
   MaintDroppedGeo: Integer = 0;
   MaintDroppedVisits: Integer = 0;
   MaintDroppedProfiles: Integer = 0;
-  { 2.2.0: accounts of the demo recorder emptied (IsRecorderAccount) }
+  { accounts of the demo recorder emptied (IsRecorderAccount) }
   MaintDroppedRecorders: Integer = 0;
   MaintProfiles: Integer = 0;
   MaintLast: Double = 0;
@@ -1046,8 +986,8 @@ var
   begin
     Key := GetOtherDataString(Arr[At]);
     if Idx <> nil then IndexRemove(Idx, Key, Index);
-    { the network of an address that went used to stay in its index, and /multi went on
-      saying "same network" about an address the account no longer had }
+    { the network of an address that went leaves its index too, or /multi would go on saying "same
+      network" about an address the account no longer has }
     if Net <> nil then IndexRemove(Net, Net24Of(Key), Index);
     RemoveOtherData(Arr, At);
   end;
@@ -1113,12 +1053,11 @@ begin
   EmptyScanNeeded := True;
 end;
 
-{ 2.2.0: an account the demo recorder of a server got from an older version (IsRecorderLogin),
-  or still gets from a server of 2.1.1 on the same database. Only an account that cannot be a
-  player: every address 0.0.0.0 and every visit from there without a computer, no computer at
-  all, no time played (the recorder watches as a spectator), no decision of an admin about it,
-  and no Steam id that any other account has too. The name is not looked at. The caller holds
-  ProfilesCritSec. }
+{ An account the demo recorder of a server got from a version before 2.2.0 (IsRecorderLogin), or
+  still gets from such a server on the same database. Only an account that cannot be a player: every
+  address 0.0.0.0 and every visit from there without a computer, no computer at all, no time played
+  (the recorder watches as a spectator), no decision of an admin about it, and no Steam id that any
+  other account has too. The name is not looked at. The caller holds ProfilesCritSec. }
 function IsRecorderAccount(Index: Integer): Boolean;
 var
   k, j, q: Integer;
@@ -1154,7 +1093,7 @@ begin
 end;
 
 var
-  { 2.2.0: the addresses whose place the cleanup forgot, for the exchange thread to take out of
+  { the addresses whose place the cleanup forgot, for the exchange thread to take out of
     af_db_geo as well (af_web.inc), each with the limit it was forgotten by (in minutes, in its
     Objects); GeoCritSec }
   GeoForgotten: TStringList = nil;
@@ -1162,13 +1101,13 @@ var
 const
   GEO_FORGOTTEN_MAX = 100000;
 
-{ the daily cleanup: old addresses, names and computers of a profile, accounts nobody has used
-  for ProfileDays, and locations nobody needs any more. One profile at a time under the lock,
-  so a join never waits for all of them; what changed goes into the journal. 2.2.0: the limits
-  are the ones in effect (af_settings.inc) - with Engine = mysql the ones that keep the most of
-  every server of the database - and nothing is cut while RetentionHold says so. The accounts of
-  the demo recorder go all the same (IsRecorderAccount): they hold nothing of a player, and a
-  server of 2.1.1 on the database - one reason to hold - keeps making them. }
+{ the daily cleanup: old addresses, names and computers of a profile, accounts nobody has used for
+  ProfileDays, and locations nobody needs any more. One profile at a time under the lock, so a join
+  never waits for all of them; what changed goes into the journal. The limits are the ones in effect
+  (af_settings.inc) - with Engine = mysql the ones that keep the most of every server of the
+  database - and nothing is cut while RetentionHold says so. The accounts of the demo recorder go
+  all the same (IsRecorderAccount): they hold nothing of a player, and a server before 2.2.0 on the
+  database - one reason to hold - keeps making them. }
 procedure DoMaintenance(Background: Boolean);
 var
   i, k, Alive, Dropped, Visits, Hold, AddrDays, AddrMax, NameKeep, HwidKeep, GeoKeep: Integer;
@@ -1186,7 +1125,7 @@ begin
   MaintProfiles := 0;
   { with the shared database only after the first exchange of this run (a forced cleanup can come
     sooner): the decisions of the admins and the Steam ids of every server are known then }
-  Recorders := not RetentionShared or RetFirstRound;
+  Recorders := not SharedEngine or RetFirstRound;
   Unused := Now - Settings.ProfileDays;
   { one set of limits for the whole run }
   Hold := RetentionHold;
@@ -1237,11 +1176,9 @@ begin
           Inc(MaintDroppedHwids, k);
           Inc(Dropped, k);
           TrimVisits(i);
-          { AF-02: the visits cut count in the report too }
+          { the visits cut count in the report too }
           Inc(MaintDroppedVisits, Visits - Length(Profiles[i].Visits));
-          Profiles[i].Profile.OtherIPsCount := Length(Profiles[i].OtherIPs);
-          Profiles[i].Profile.OtherNamesCount := Length(Profiles[i].OtherNames);
-          Profiles[i].Profile.OtherHWIDsCount := Length(Profiles[i].OtherHWIDs);
+          CountOthers(Profiles[i], Profiles[i].Profile);
           { the oldest entry that is left is the first one now, as after a restart }
           if Dropped > 0 then MarkProfileFirstUsed(Profiles[i]);
           if (Dropped > 0) or (Length(Profiles[i].Visits) <> Visits) then
@@ -1277,8 +1214,8 @@ begin
           if SharedOn and (GeoCache[k].IP[0] <> #0) then
           begin
             if GeoForgotten = nil then GeoForgotten := TStringList.Create;
-            { AF-23: each address keeps the limit of its own run, in minutes (one limit for all
-              of them was the oldest one, and an address of a later run outlived it in SQL) }
+            { each address keeps the limit of its own run, in minutes: with one limit for all of
+              them, the oldest, an address of a later run would outlive it in SQL }
             if GeoForgotten.Count < GEO_FORGOTTEN_MAX then
               GeoForgotten.AddObject(string(GeoCache[k].IP), TObject(PtrInt(Trunc(Limit * 1440))));
           end;
@@ -1331,12 +1268,12 @@ begin
 end;
 
 { The script asks once a minute; the library decides whether a day has passed and then runs the
-  cleanup on a worker. The answer of a finished run (True: something was dropped, the report is
-  in Get_Maintenance_Report) comes with the next question. Force runs it here and now, on the
-  thread that asks and over every profile: the tests do that, the script never does.
-  2.2.0, Engine = mysql: the first cleanup of a run waits for the first whole exchange with the
-  shared database (RetFirstRound): the limits of the other servers read, the values a website set
-  for all of them put into settings.ini. A run that never reaches the database never cleans. }
+  cleanup on a worker. The answer of a finished run (True: something was dropped, the report is in
+  Get_Maintenance_Report) comes with the next question. Force runs it here and now, on the thread
+  that asks and over every profile: the tests do that, the script never does. Engine = mysql: the
+  first cleanup of a run waits for the first whole exchange with the shared database
+  (RetFirstRound): the limits of the other servers read, the values a website set for all of them
+  put into settings.ini. A run that never reaches the database never cleans. }
 function Run_Maintenance(Force: Boolean): Boolean; cdecl;
 begin
   Result := False;
@@ -1357,7 +1294,7 @@ begin
     end;
     if MaintRunning or ShuttingDown then Exit;
     if (MaintLast > 0) and (Now - MaintLast < 1) then Exit;
-    if RetentionShared and not RetFirstRound then
+    if SharedEngine and not RetFirstRound then
     begin
       SetMaintReport('cleanup: waits for the first exchange with the shared database');
       Exit;
@@ -1390,10 +1327,9 @@ begin
 end;
 
 var
-  { A full write was asked for while one was running. That one had passed some accounts before
-    they changed, and with the journal off (or full) nothing else keeps those changes: the stop
-    of the server used to lose them. Cleanup writes once more; any write that starts later
-    takes them anyway. }
+  { A full write was asked for while one was running. That one had passed some accounts before they
+    changed, and with the journal off (or full) nothing else keeps those changes: Cleanup writes
+    once more; any write that starts later takes them anyway. }
   SaveAgain: Boolean = False;
   SaveAgainPath: string = '';
 
@@ -1482,12 +1418,16 @@ end;
 { the next line of how something in the background ended, "slot|color|text", '' for none.
   Slot 0 is every admin in the game and the console (Multi_Notice), MAX_SLOTS the console
   alone. The script calls it every tick, so it also frees the background threads that have
-  finished. }
+  finished, and starts a full write that one of them waits for. }
 function Notice_Line(): PChar; cdecl;
 begin
   TempStringResult := '';
   try
     SweepBackground(4);
+    if SaveWanted and not SaveInProgress then
+      try
+        StartSave(CurrentDbPath, 0, 0);
+      finally SaveWanted := False; end;
     if NoticeList <> nil then
     begin
       EnterCriticalSection(NoticeCS);
@@ -1574,10 +1514,10 @@ var
   { the addresses whose place had a "?" and were asked about again since the library started }
   GeoAskedAgain: TStringList = nil;
 
-{ A letter of a place that an older version lost is a "?" in it (before the letters were kept,
-  "Poland, ?wilcza"; on Linux the conversion itself wrote it). Such a place is asked about again
-  once per start of the library, not only after RefreshDays: a place that really has a sign
-  the console cannot show keeps its "?" and is not asked about over and over. Under GeoCritSec. }
+{ A letter of a place that an older version lost is a "?" in it ("Poland, ?wilcza"). Such a place is
+  asked about again once per start of the library, not only after RefreshDays: a place that really
+  has a sign the console cannot show keeps its "?" and is not asked about over and over. Under
+  GeoCritSec. }
 function GeoAskAgain(Idx: Integer; const SIP: string): Boolean;
 begin
   Result := False;
@@ -1684,69 +1624,6 @@ begin
   Result := PChar(TempStringResult);
 end;
 
-{ the result the script selected (Select_Task_Result). In a list of visits the similarity of a
-  row holds how sure its location is, and its match type the VF_ flags of the visit. }
-function ResultRowOk(ItemIdx: Integer): Boolean;
-begin
-  Result := (ActiveResult <> nil) and (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) and
-            (ItemIdx < Length(ActiveResult^.Results));
-end;
-
-function Get_Result_Item_Location(ItemIdx: Integer): PChar; cdecl;
-begin
-  TempStringResult := '';
-  try
-    if ResultRowOk(ItemIdx) then
-      TempStringResult := ActiveResult^.Results[ItemIdx].Location;
-  except
-    ExportFailed('Get_Result_Item_Location');
-    TempStringResult := '';
-  end;
-  Result := PChar(TempStringResult);
-end;
-
-function Get_Result_Item_Confidence(ItemIdx: Integer): Integer; cdecl;
-begin
-  Result := 0;
-  try
-    if ResultRowOk(ItemIdx) then Result := ActiveResult^.Results[ItemIdx].Similarity;
-  except
-    Result := 0;
-  end;
-end;
-
-function Get_Result_Item_Flags(ItemIdx: Integer): Integer; cdecl;
-begin
-  Result := 0;
-  try
-    if ResultRowOk(ItemIdx) then Result := ActiveResult^.Results[ItemIdx].MatchType;
-  except
-    Result := 0;
-  end;
-end;
-
-function Get_Result_Item_Risk(ItemIdx: Integer): Integer; cdecl;
-begin
-  Result := 0;
-  try
-    if ResultRowOk(ItemIdx) then Result := ActiveResult^.Results[ItemIdx].RiskLevel;
-  except
-    Result := 0;
-  end;
-end;
-
-function Get_Result_Top_Locations(): PChar; cdecl;
-begin
-  TempStringResult := '';
-  try
-    if ActiveResult <> nil then TempStringResult := ActiveResult^.TopLocations;
-  except
-    ExportFailed('Get_Result_Top_Locations');
-    TempStringResult := '';
-  end;
-  Result := PChar(TempStringResult);
-end;
-
 const
   { how long the end of the server waits for each kind of thread. A thread that is not done by
     then is left running and named in the log: a server that never stops is worse. }
@@ -1755,21 +1632,6 @@ const
   SAVE_STOP_MS = 60000;     { a full write is the data: it gets the longest }
   SAVE_ABORT_MS = 10000;    { a write told to stop keeps the old file and ends at once }
 
-{ True when T has ended within Millis (and has been waited for, so it can be freed) }
-function ThreadEnded(T: TThread; Millis: Int64): Boolean;
-var
-  Deadline: QWord;
-begin
-  Result := True;
-  if T = nil then Exit;
-  if Millis < 0 then Millis := 0;
-  Deadline := GetTickCount64 + QWord(Millis);
-  while not ThreadGone(T) and (GetTickCount64 < Deadline) do Sleep(10);
-  Result := ThreadGone(T);
-  if Result then T.WaitFor;
-end;
-
-const
   GET_MODULE_HANDLE_EX_FLAG_PIN = 1;
   GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS = 4;
 {$IFNDEF WINDOWS}
@@ -1801,7 +1663,8 @@ function af_dlopen(Name: PAnsiChar; Flags: LongInt): Pointer; cdecl; external 'd
 { Keeps the library in the process for good: the server unloads it after the script has
   stopped, and a thread of it that is still running would then run on in code that is gone and
   bring the server down. BasicExtended and ZitroStats do the same from the start; AntiFake only
-  when a thread is left over. }
+  when a thread is left over. The address is that of a variable of the library: the name of this
+  function means its result in here, which lies on the stack. }
 function PinLibrary: Boolean;
 {$IFDEF WINDOWS}
 var
@@ -1810,7 +1673,7 @@ begin
   H := 0;
   if not LibraryPinned then
     LibraryPinned := AfGetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_PIN or GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-      @PinLibrary, H);
+      @LibraryPinned, H);
   Result := LibraryPinned;
 end;
 {$ELSE}
@@ -1820,7 +1683,7 @@ begin
   if not LibraryPinned then
   begin
     FillChar(Info, SizeOf(Info), 0);
-    if (af_dladdr(@PinLibrary, Info) <> 0) and (Info.dli_fname <> nil) then
+    if (af_dladdr(@LibraryPinned, Info) <> 0) and (Info.dli_fname <> nil) then
       LibraryPinned := af_dlopen(Info.dli_fname, RTLD_NOW_FLAG or RTLD_NODELETE_FLAG) <> nil;
   end;
   Result := LibraryPinned;
@@ -1839,8 +1702,7 @@ var
   i, Left: Integer;
   T: TThread;
   Deadline: QWord;
-  Again, Running: Boolean;
-  MarkedBefore: Integer;
+  Again: Boolean;
 
   { the full write that runs, to its end; one that does not end in time is told to stop, and
     it leaves the old file as it was }
@@ -1923,27 +1785,13 @@ begin
   { a load that ended while the server stopped may have started an exchange }
   try SharedStop; except ExportFailed('Cleanup (the last exchange)'); end;
   try
-    Running := SaveThread <> nil;
-    MarkedBefore := 0;
-    if Running then
-    begin
-      LockProfiles;
-      try MarkedBefore := DirtyCount; finally UnlockProfiles; end;
-    end;
     WaitForSave;
-    { What that write missed is written once more, or it would be lost with the server: a write
-      the script asked for while it ran (its last one, with the journal off or full), and the
-      accounts marked again while it ran - among them the ones Journal_Final had just put into
-      the journal, which the end of the write started afresh; there is no later round of the
-      journal to take them any more. }
+    { What that write missed is written once more, or it would be lost with the server: the script
+      asks for it whenever a write runs at the end (Journal_Final is False then), and there is no
+      later round of the journal to take it any more. }
     if (SaveThread = nil) and LoadComplete and not LoadError then
     begin
       Again := SaveAgain;
-      if Running and not Again then
-      begin
-        LockProfiles;
-        try Again := DirtyCount > MarkedBefore; finally UnlockProfiles; end;
-      end;
       { an append to the journal failed since the last full write - Journal_Final's own among
         them, which nobody waited for: the journal misses changes, the file has to take them }
       if not Again then
@@ -1987,6 +1835,8 @@ begin
       if ThreadEnded(LoadThread, 0) then FreeAndNil(LoadThread) else Inc(Left);
     if SaveThread <> nil then
       if ThreadEnded(SaveThread, 0) then FreeAndNil(SaveThread) else Inc(Left);
+    if SharedThread <> nil then
+      if ThreadEnded(SharedThread, 0) then FreeAndNil(SharedThread) else Inc(Left);
     if Left > 0 then
     begin
       if PinLibrary then

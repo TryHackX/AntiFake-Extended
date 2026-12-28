@@ -20,6 +20,7 @@ var
   FoundProfiles, TargetNames, TargetSteams, TargetHWIDs, TargetIPs: TStringList;
   KeyLists, KeyIndexes: array[0..2] of TStringList;
   KeyPos, KeyEnd, KeyCap: Integer;
+  List: POtherList;
   TaskIsValid: Boolean;
   HasMatch, HasNameMatch: Boolean;
   TempNameCount: Integer;
@@ -30,12 +31,13 @@ var
   Token, Key, Val: string;
   PosSep: Integer;
   MatchCity, MatchCountry, MatchCountryCode, MatchRegion, MatchOther, MatchZip, MatchTimezone, MatchIsp, MatchMobile, MatchProxy, MatchHosting, MatchContinent, MatchContinentCode, MatchReverse: Boolean;
+  AllSeen: Boolean;
   ReqMobile, ReqProxy, ReqHosting: Integer;
   GeoIdx, IdxOfLoc, RiskOfMatch: Integer;
   FromT, ToT: Double;
   RangeBad: Boolean;
   CurrentIP, LocStr: string;
-  UniqueIPs, LocCounts, TargetGeoSigs: TStringList;
+  UniqueIPs, LocCounts: TStringList;
   SigLevel: Integer;
   NowT, FromDate: Double;
   PlayTime: Int64;
@@ -56,8 +58,8 @@ var
   ForeignRows: TForeignRows;
   ForeignWhy: string;
 
-  { The list of results grows in steps. One record at a time meant a new block and a copy of
-    everything found so far on every hit - the cost of a big search went up with the square of
+  { The list of results grows in steps. One record at a time would mean a new block and a copy of
+    everything found so far on every hit: the cost of a big search would go up with the square of
     the number of results. }
   procedure Room;
   begin
@@ -65,8 +67,8 @@ var
       SetLength(TempResults, Length(TempResults) * 2 + 64);
   end;
 
-  { JUNK-04: account c, which shares S (of the kind Kind) with the target, into the answer; the
-    caller holds ProfilesCritSec }
+  { account c, which shares S (of the kind Kind) with the target, into the answer; the caller holds
+    ProfilesCritSec }
   procedure AddShared(c: Integer; const S: string; Kind: Integer);
   begin
     FoundProfiles.Add(IntToStr(c));
@@ -88,15 +90,29 @@ var
     else if GeoCache[GIdx].IsMobile = 1 then Result := 1;
   end;
 
-  function BuildGeoSig(GIdx, Level: Integer): string;
+  { the place of every row by its address (DataString), from the cache only }
+  procedure FillPlaces;
+  var
+    i, c: Integer;
   begin
-     Result := '';
-     if GIdx < 0 then Exit;
-     if Level >= 1 then Result := string(GeoCache[GIdx].Continent);
-     if Level >= 2 then Result := Result + '|' + string(GeoCache[GIdx].Country);
-     if Level >= 3 then Result := Result + '|' + string(GeoCache[GIdx].Region);
-     if Level >= 4 then Result := Result + '|' + string(GeoCache[GIdx].City);
-     Result := LowerCase(Result);
+    EnterCriticalSection(GeoCritSec);
+    try
+      for i := 0 to TempCount - 1 do
+      begin
+        c := FindGeoIndex(TempResults[i].DataString);
+        if c >= 0 then
+        begin
+          TempResults[i].Location := string(GeoCache[c].Country);
+          if string(GeoCache[c].City) <> '' then
+            TempResults[i].Location := TempResults[i].Location + ', ' + string(GeoCache[c].City);
+          TempResults[i].RiskLevel := GetRisk(c);
+        end
+        else if IsLocalAddress(TempResults[i].DataString) then
+          TempResults[i].Location := 'Local network'
+        else
+          TempResults[i].Location := 'Unknown';
+      end;
+    finally LeaveCriticalSection(GeoCritSec); end;
   end;
 
   function ParseBoolFlag(V: string): Integer;
@@ -124,7 +140,7 @@ begin
   try
     try
       { inside the try: whatever it meets, the finally below marks the search as done }
-      { a time said wrong lists nothing (the commands refuse it before this; AF-21) }
+      { a time said wrong lists nothing (the commands refuse it before this) }
       ParseVisitRange(FTask.SearchPhrase, FromT, ToT, RangeBad);
       if RangeBad then begin FromT := 1; ToT := 1; end;
       LockProfiles;
@@ -215,69 +231,26 @@ begin
             LockProfiles;
             try
               if (FTask.TargetIndex >= 0) and (FTask.TargetIndex < ProfileCount) then begin
-                case FTask.Kind of
-                  KIND_NAME: for j := 0 to Length(Profiles[FTask.TargetIndex].OtherNames) - 1 do begin
-                    if (FTask.TaskType = TASK_PRIVACYID) or EntryIsActive(Profiles[FTask.TargetIndex].OtherNames[j], NowT) then begin
+                List := OtherListOf(Profiles[FTask.TargetIndex], FTask.Kind);
+                if List <> nil then
+                  for j := 0 to High(List^) do
+                    if (FTask.TaskType = TASK_PRIVACYID) or EntryIsActive(List^[j], NowT) then begin
                       Room;
                       TempResults[TempCount].ProfileIndex := FTask.TargetIndex;
                       TempResults[TempCount].SubIndex := j;
-                      TempResults[TempCount].DataString := GetOtherDataString(Profiles[FTask.TargetIndex].OtherNames[j]);
-                      TempResults[TempCount].LoginCount := Profiles[FTask.TargetIndex].OtherNames[j].LoginCount;
-                      TempResults[TempCount].TimePlayed := Profiles[FTask.TargetIndex].OtherNames[j].TimePlayed;
-                      TempResults[TempCount].FirstUsedDate := Profiles[FTask.TargetIndex].OtherNames[j].FirstUsedDate;
-                      TempResults[TempCount].LastUsedDate := Profiles[FTask.TargetIndex].OtherNames[j].LastUsedDate;
+                      TempResults[TempCount].DataString := GetOtherDataString(List^[j]);
+                      TempResults[TempCount].LoginCount := List^[j].LoginCount;
+                      TempResults[TempCount].TimePlayed := List^[j].TimePlayed;
+                      TempResults[TempCount].FirstUsedDate := List^[j].FirstUsedDate;
+                      TempResults[TempCount].LastUsedDate := List^[j].LastUsedDate;
+                      if FTask.Kind = KIND_IP then begin
+                        EnterCriticalSection(GeoCritSec);
+                        try
+                          TempResults[TempCount].RiskLevel := GetRisk(FindGeoIndex(TempResults[TempCount].DataString));
+                        finally LeaveCriticalSection(GeoCritSec); end;
+                      end;
                       Inc(TempCount);
                     end;
-                  end;
-                  KIND_STEAM: for j := 0 to Length(Profiles[FTask.TargetIndex].OtherSteams) - 1 do begin
-                    if (FTask.TaskType = TASK_PRIVACYID) or EntryIsActive(Profiles[FTask.TargetIndex].OtherSteams[j], NowT) then begin
-                      Room;
-                      TempResults[TempCount].ProfileIndex := FTask.TargetIndex;
-                      TempResults[TempCount].SubIndex := j;
-                      TempResults[TempCount].DataString := GetOtherDataString(Profiles[FTask.TargetIndex].OtherSteams[j]);
-                      TempResults[TempCount].LoginCount := Profiles[FTask.TargetIndex].OtherSteams[j].LoginCount;
-                      TempResults[TempCount].TimePlayed := Profiles[FTask.TargetIndex].OtherSteams[j].TimePlayed;
-                      TempResults[TempCount].FirstUsedDate := Profiles[FTask.TargetIndex].OtherSteams[j].FirstUsedDate;
-                      TempResults[TempCount].LastUsedDate := Profiles[FTask.TargetIndex].OtherSteams[j].LastUsedDate;
-                      Inc(TempCount);
-                    end;
-                  end;
-                  KIND_HWID: for j := 0 to Length(Profiles[FTask.TargetIndex].OtherHWIDs) - 1 do begin
-                    if (FTask.TaskType = TASK_PRIVACYID) or EntryIsActive(Profiles[FTask.TargetIndex].OtherHWIDs[j], NowT) then begin
-                      Room;
-                      TempResults[TempCount].ProfileIndex := FTask.TargetIndex;
-                      TempResults[TempCount].SubIndex := j;
-                      TempResults[TempCount].DataString := GetOtherDataString(Profiles[FTask.TargetIndex].OtherHWIDs[j]);
-                      TempResults[TempCount].LoginCount := Profiles[FTask.TargetIndex].OtherHWIDs[j].LoginCount;
-                      TempResults[TempCount].TimePlayed := Profiles[FTask.TargetIndex].OtherHWIDs[j].TimePlayed;
-                      TempResults[TempCount].FirstUsedDate := Profiles[FTask.TargetIndex].OtherHWIDs[j].FirstUsedDate;
-                      TempResults[TempCount].LastUsedDate := Profiles[FTask.TargetIndex].OtherHWIDs[j].LastUsedDate;
-                      Inc(TempCount);
-                    end;
-                  end;
-                  KIND_IP: for j := 0 to Length(Profiles[FTask.TargetIndex].OtherIPs) - 1 do begin
-                    if (FTask.TaskType = TASK_PRIVACYID) or EntryIsActive(Profiles[FTask.TargetIndex].OtherIPs[j], NowT) then begin
-                      Room;
-                      TempResults[TempCount].ProfileIndex := FTask.TargetIndex;
-                      TempResults[TempCount].SubIndex := j;
-
-                      CheckStr := GetOtherDataString(Profiles[FTask.TargetIndex].OtherIPs[j]);
-                      TempResults[TempCount].DataString := CheckStr;
-
-                      EnterCriticalSection(GeoCritSec);
-                      try
-                         c := FindGeoIndex(CheckStr);
-                         TempResults[TempCount].RiskLevel := GetRisk(c);
-                      finally LeaveCriticalSection(GeoCritSec); end;
-
-                      TempResults[TempCount].LoginCount := Profiles[FTask.TargetIndex].OtherIPs[j].LoginCount;
-                      TempResults[TempCount].TimePlayed := Profiles[FTask.TargetIndex].OtherIPs[j].TimePlayed;
-                      TempResults[TempCount].FirstUsedDate := Profiles[FTask.TargetIndex].OtherIPs[j].FirstUsedDate;
-                      TempResults[TempCount].LastUsedDate := Profiles[FTask.TargetIndex].OtherIPs[j].LastUsedDate;
-                      Inc(TempCount);
-                    end;
-                  end;
-                end;
               end;
             finally
               UnlockProfiles;
@@ -286,238 +259,39 @@ begin
           end;
         TASK_CHECKP:
           begin
-            TaskIsValid := False;
-            LockProfiles;
+            FoundProfiles := TStringList.Create; FoundProfiles.Sorted := True; FoundProfiles.Duplicates := dupIgnore;
             try
-              if (FTask.TargetIndex >= 0) and (FTask.TargetIndex < ProfileCount) then TaskIsValid := True;
-            finally
-              UnlockProfiles;
-            end;
-
-            if TaskIsValid then begin
-                FoundProfiles := TStringList.Create; FoundProfiles.Sorted := True; FoundProfiles.Duplicates := dupIgnore;
-                TargetGeoSigs := TStringList.Create; TargetGeoSigs.Sorted := True; TargetGeoSigs.Duplicates := dupIgnore;
+              j := 0;
+              while not Terminated do begin
+                LockProfiles;
                 try
-                    if (FTask.Kind = KIND_GEO_MATCH) or (FTask.Kind = KIND_ALL_LOC) then begin
-                       SigLevel := FTask.SortMethod;
-                       if SigLevel < 1 then SigLevel := 1;
-                       if SigLevel > 4 then SigLevel := 4;
+                  List := nil;
+                  if (FTask.TargetIndex >= 0) and (FTask.TargetIndex < ProfileCount) then
+                    List := OtherListOf(Profiles[FTask.TargetIndex], FTask.Kind);
+                  if (List = nil) or (j > High(List^)) then Break;
+                  CheckStr := GetOtherDataString(List^[j]);
+                finally UnlockProfiles; end;
+                Inc(j);
+                if CheckStr = '' then Continue;
 
-                       LockProfiles;
-                       try
-                          for j := 0 to Length(Profiles[FTask.TargetIndex].OtherIPs) - 1 do begin
-                             CheckStr := GetOtherDataString(Profiles[FTask.TargetIndex].OtherIPs[j]);
-                             EnterCriticalSection(GeoCritSec);
-                             try
-                                c := FindGeoIndex(CheckStr);
-                                if c <> -1 then begin
-                                   LocStr := BuildGeoSig(c, SigLevel);
-                                   if LocStr <> '' then TargetGeoSigs.Add(LocStr);
-                                end;
-                             finally LeaveCriticalSection(GeoCritSec); end;
-                          end;
-                       finally UnlockProfiles; end;
-
-                       if TargetGeoSigs.Count > 0 then begin
-                          for i := 0 to MaxIdx do begin
-                             if (i = FTask.TargetIndex) or Terminated then Continue;
-
-                             LockProfiles;
-                             try
-                                Found := False;
-                                MatchedStr := '';
-
-                                for j := 0 to Length(Profiles[i].OtherIPs) - 1 do begin
-                                   CheckStr := GetOtherDataString(Profiles[i].OtherIPs[j]);
-                                   EnterCriticalSection(GeoCritSec);
-                                   try
-                                      c := FindGeoIndex(CheckStr);
-                                      if c <> -1 then begin
-                                         LocStr := BuildGeoSig(c, SigLevel);
-                                         if (LocStr <> '') and (TargetGeoSigs.IndexOf(LocStr) >= 0) then begin
-                                            Found := True;
-                                            MatchedStr := string(GeoCache[c].Country);
-                                            if SigLevel >= 3 then MatchedStr := MatchedStr + ', ' + string(GeoCache[c].Region);
-                                            if SigLevel >= 4 then MatchedStr := MatchedStr + ', ' + string(GeoCache[c].City);
-                                            Break;
-                                         end;
-                                      end;
-                                   finally LeaveCriticalSection(GeoCritSec); end;
-                                end;
-
-                                if Found and (FoundProfiles.IndexOf(IntToStr(i)) < 0) then begin
-                                   FoundProfiles.Add(IntToStr(i));
-                                   Room;
-                                   TempResults[TempCount].ProfileIndex := i;
-                                   TempResults[TempCount].ActiveName := GetProfileActiveName(i);
-                                   TempResults[TempCount].DataString := '[GEO] ' + MatchedStr;
-                                   TempResults[TempCount].MatchType := KIND_GEO_MATCH;
-                                   TempResults[TempCount].TimePlayed := Profiles[i].Profile.TimePlayed;
-                                   Inc(TempCount);
-                                end;
-                             finally UnlockProfiles; end;
-
-                             if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                             if (i mod OPTIMIZE_COUNT = 0) then Sleep(1);
-                          end;
-                       end;
-                    end;
-
-                    if (FTask.Kind <> KIND_GEO_MATCH) then begin
-                      if (FTask.Kind = KIND_NAME) or (FTask.Kind = 4) or (FTask.Kind = KIND_ALL_LOC) then begin
-                         j := 0;
-                         while True do begin
-                           if Terminated then Break;
-                           CheckStr := '';
-                           LockProfiles;
-                           try
-                             if j >= Length(Profiles[FTask.TargetIndex].OtherNames) then CheckStr := ''
-                             else begin
-                                if (not FTask.FilterFirst or (Profiles[FTask.TargetIndex].OtherNames[j].FirstUsed = 1)) and
-                                   (not FTask.FilterLast or (Profiles[FTask.TargetIndex].OtherNames[j].LastUsed = 1)) then
-                                   CheckStr := GetOtherDataString(Profiles[FTask.TargetIndex].OtherNames[j]);
-                             end;
-                           finally UnlockProfiles; end;
-
-                           if CheckStr = '' then begin
-                             LockProfiles;
-                             try if j >= Length(Profiles[FTask.TargetIndex].OtherNames) then Break; finally UnlockProfiles; end;
-                             Inc(j); Continue;
-                           end;
-
-                           for c := 0 to MaxIdx do begin
-                              if (c = FTask.TargetIndex) or Terminated then Continue;
-                              if (FoundProfiles.IndexOf(IntToStr(c)) >= 0) then Continue;
-
-                              LockProfiles;
-                              try
-                                Found := False;
-                                for d := 0 to Length(Profiles[c].OtherNames) - 1 do begin
-                                  MatchedStr := GetOtherDataString(Profiles[c].OtherNames[d]);
-                                  if FTask.ComparePartial then Found := ContainsText(MatchedStr, CheckStr)
-                                  else Found := MatchedStr = CheckStr;
-                                  if Found then Break;
-                                end;
-
-                                { the row says what matched and which value it was: the view
-                                  used to say NAME for every row and repeat the name after it }
-                                if Found then AddShared(c, MatchedStr, KIND_NAME);
-                              finally UnlockProfiles; end;
-
-                              if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                              if (c mod OPTIMIZE_COUNT = 0) then Sleep(1);
-                           end;
-                           Inc(j);
-                           if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                         end;
+                for c := 0 to MaxIdx do begin
+                  if (c = FTask.TargetIndex) or Terminated then Continue;
+                  if FoundProfiles.IndexOf(IntToStr(c)) >= 0 then Continue;
+                  LockProfiles;
+                  try
+                    List := OtherListOf(Profiles[c], FTask.Kind);
+                    for d := 0 to High(List^) do
+                      if GetOtherDataString(List^[d]) = CheckStr then begin
+                        { the row says what matched and which value it was }
+                        AddShared(c, CheckStr, FTask.Kind);
+                        Break;
                       end;
-
-                      if ((FTask.Kind = KIND_STEAM) or (FTask.Kind = 4) or (FTask.Kind = KIND_ALL_LOC)) and ((FTask.MaxResults = 0) or (TempCount < FTask.MaxResults)) then begin
-                         j := 0;
-                         while True do begin
-                           if Terminated then Break;
-                           CheckStr := '';
-                           LockProfiles;
-                           try
-                             if j >= Length(Profiles[FTask.TargetIndex].OtherSteams) then Break;
-                             CheckStr := GetOtherDataString(Profiles[FTask.TargetIndex].OtherSteams[j]);
-                           finally UnlockProfiles; end;
-
-                           if CheckStr <> '' then begin
-                              for c := 0 to MaxIdx do begin
-                                if (c = FTask.TargetIndex) or Terminated then Continue;
-                                if (FoundProfiles.IndexOf(IntToStr(c)) >= 0) then Continue;
-
-                                LockProfiles;
-                                try
-                                  Found := False;
-                                  for d := 0 to Length(Profiles[c].OtherSteams) - 1 do
-                                    if (GetOtherDataString(Profiles[c].OtherSteams[d]) = CheckStr) then begin Found := True; Break; end;
-                                  if Found then AddShared(c, CheckStr, KIND_STEAM);
-                                finally UnlockProfiles; end;
-                                if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                                { the loop over the profiles already gives the game
-                                  thread its turn; sleeping in here as well cost
-                                  milliseconds for every profile looked at }
-                              end;
-                           end;
-                           Inc(j);
-                           if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                         end;
-                      end;
-
-                      if ((FTask.Kind = KIND_HWID) or (FTask.Kind = 4) or (FTask.Kind = KIND_ALL_LOC)) and ((FTask.MaxResults = 0) or (TempCount < FTask.MaxResults)) then begin
-                         j := 0;
-                         while True do begin
-                           if Terminated then Break;
-                           CheckStr := '';
-                           LockProfiles;
-                           try
-                             if j >= Length(Profiles[FTask.TargetIndex].OtherHWIDs) then Break;
-                             CheckStr := GetOtherDataString(Profiles[FTask.TargetIndex].OtherHWIDs[j]);
-                           finally UnlockProfiles; end;
-                           if CheckStr <> '' then begin
-                              for c := 0 to MaxIdx do begin
-                                if (c = FTask.TargetIndex) or Terminated then Continue;
-                                if (FoundProfiles.IndexOf(IntToStr(c)) >= 0) then Continue;
-
-                                LockProfiles;
-                                try
-                                  Found := False;
-                                  for d := 0 to Length(Profiles[c].OtherHWIDs) - 1 do
-                                    if (GetOtherDataString(Profiles[c].OtherHWIDs[d]) = CheckStr) then begin Found := True; Break; end;
-                                  if Found then AddShared(c, CheckStr, KIND_HWID);
-                                finally UnlockProfiles; end;
-                                if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                                { the loop over the profiles already gives the game
-                                  thread its turn; sleeping in here as well cost
-                                  milliseconds for every profile looked at }
-                              end;
-                           end;
-                           Inc(j);
-                           if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                         end;
-                      end;
-
-                      if ((FTask.Kind = KIND_IP) or (FTask.Kind = 4) or (FTask.Kind = KIND_ALL_LOC)) and ((FTask.MaxResults = 0) or (TempCount < FTask.MaxResults)) then begin
-                         j := 0;
-                         while True do begin
-                           if Terminated then Break;
-                           CheckStr := '';
-                           LockProfiles;
-                           try
-                             if j >= Length(Profiles[FTask.TargetIndex].OtherIPs) then Break;
-                             CheckStr := GetOtherDataString(Profiles[FTask.TargetIndex].OtherIPs[j]);
-                           finally UnlockProfiles; end;
-                           if CheckStr <> '' then begin
-                              for c := 0 to MaxIdx do begin
-                                if (c = FTask.TargetIndex) or Terminated then Continue;
-                                if (FoundProfiles.IndexOf(IntToStr(c)) >= 0) then Continue;
-
-                                LockProfiles;
-                                try
-                                  Found := False;
-                                  for d := 0 to Length(Profiles[c].OtherIPs) - 1 do begin
-                                    MatchedStr := GetOtherDataString(Profiles[c].OtherIPs[d]);
-                                    if FTask.ComparePartial then Found := ContainsText(MatchedStr, CheckStr)
-                                    else Found := MatchedStr = CheckStr;
-                                    if Found then Break;
-                                  end;
-                                  if Found then AddShared(c, MatchedStr, KIND_IP);
-                                finally UnlockProfiles; end;
-                                if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                                { the loop over the profiles already gives the game
-                                  thread its turn; sleeping in here as well cost
-                                  milliseconds for every profile looked at }
-                              end;
-                           end;
-                           Inc(j);
-                           if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
-                         end;
-                      end;
-                    end;
-                finally FoundProfiles.Free; TargetGeoSigs.Free; end;
-            end;
+                  finally UnlockProfiles; end;
+                  if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
+                end;
+                if (FTask.MaxResults > 0) and (TempCount >= FTask.MaxResults) then Break;
+              end;
+            finally FoundProfiles.Free; end;
           end;
         TASK_VISITS_OF:
           begin
@@ -703,7 +477,7 @@ begin
                 if Terminated then Break;
                 { the links, the names and the numbers of the row are taken under the lock; the
                   names are compared without it - an account on a computer shared by a hundred
-                  others meant a hundred name comparisons while every join waited }
+                  others means a hundred name comparisons, and every join would wait for them }
                 MultiLinks := 0;
                 LockProfiles;
                 try
@@ -809,6 +583,7 @@ begin
         TASK_CHECKD:
           begin
             FoundProfiles := TStringList.Create; FoundProfiles.Sorted := True; FoundProfiles.Duplicates := dupIgnore;
+            AllSeen := ViewerAdmin[FTask.PlayerID];
             try
               for i := 0 to MaxIdx do begin
                 if Terminated then Break;
@@ -816,38 +591,23 @@ begin
                 try
                   Found := False;
                   MatchedStr := '';
-                  case FTask.Kind of
-                    KIND_NAME: for j := 0 to Length(Profiles[i].OtherNames) - 1 do begin
-                      if FTask.FilterFirst and (Profiles[i].OtherNames[j].FirstUsed <> 1) then Continue;
-                      if FTask.FilterLast and (Profiles[i].OtherNames[j].LastUsed <> 1) then Continue;
-                      MatchedStr := GetOtherDataString(Profiles[i].OtherNames[j]);
-                      if FTask.ComparePartial then Found := ContainsText(MatchedStr, FTask.SearchPhrase)
-                      else Found := LowerCase(MatchedStr) = LowerCase(FTask.SearchPhrase);
+                  List := OtherListOf(Profiles[i], FTask.Kind);
+                  if List <> nil then
+                    for j := 0 to High(List^) do begin
+                      if FTask.FilterFirst and (List^[j].FirstUsed <> 1) then Continue;
+                      if FTask.FilterLast and (List^[j].LastUsed <> 1) then Continue;
+                      MatchedStr := GetOtherDataString(List^[j]);
+                      { an address is compared as the asker is shown it, or a player could find the
+                        hidden numbers digit by digit }
+                      if (FTask.Kind <> KIND_IP) or AllSeen or (i = FTask.TargetIndex) then CheckStr := MatchedStr
+                      else CheckStr := MaskedAddress(MatchedStr);
+                      { a part is enough for a name and an address }
+                      if FTask.ComparePartial and (FTask.Kind in [KIND_NAME, KIND_IP]) then
+                        Found := ContainsText(CheckStr, FTask.SearchPhrase)
+                      else if FTask.Kind = KIND_NAME then Found := LowerCase(CheckStr) = LowerCase(FTask.SearchPhrase)
+                      else Found := CheckStr = FTask.SearchPhrase;
                       if Found then Break;
                     end;
-                    KIND_STEAM: for j := 0 to Length(Profiles[i].OtherSteams) - 1 do begin
-                      if FTask.FilterFirst and (Profiles[i].OtherSteams[j].FirstUsed <> 1) then Continue;
-                      if FTask.FilterLast and (Profiles[i].OtherSteams[j].LastUsed <> 1) then Continue;
-                      MatchedStr := GetOtherDataString(Profiles[i].OtherSteams[j]);
-                      Found := MatchedStr = FTask.SearchPhrase;
-                      if Found then Break;
-                    end;
-                    KIND_HWID: for j := 0 to Length(Profiles[i].OtherHWIDs) - 1 do begin
-                      if FTask.FilterFirst and (Profiles[i].OtherHWIDs[j].FirstUsed <> 1) then Continue;
-                      if FTask.FilterLast and (Profiles[i].OtherHWIDs[j].LastUsed <> 1) then Continue;
-                      MatchedStr := GetOtherDataString(Profiles[i].OtherHWIDs[j]);
-                      Found := MatchedStr = FTask.SearchPhrase;
-                      if Found then Break;
-                    end;
-                    KIND_IP: for j := 0 to Length(Profiles[i].OtherIPs) - 1 do begin
-                      if FTask.FilterFirst and (Profiles[i].OtherIPs[j].FirstUsed <> 1) then Continue;
-                      if FTask.FilterLast and (Profiles[i].OtherIPs[j].LastUsed <> 1) then Continue;
-                      MatchedStr := GetOtherDataString(Profiles[i].OtherIPs[j]);
-                      if FTask.ComparePartial then Found := ContainsText(MatchedStr, FTask.SearchPhrase)
-                      else Found := MatchedStr = FTask.SearchPhrase;
-                      if Found then Break;
-                    end;
-                  end;
 
                   { the value that matched, of the kind asked for (a part of a name or an address
                     finds whole ones) }
@@ -972,7 +732,6 @@ begin
                              else
                                 TempResults[TempCount].MatchType := 2;
 
-                             if HasNameMatch then Inc(TempNameCount);
                              Inc(TempCount);
                          end;
                       finally UnlockProfiles; end;
@@ -1065,29 +824,11 @@ begin
             end;
             if TempCount > 1 then QuickSortResults(TempResults, 0, TempCount - 1, SORT_LATEST_DOWN);
             if (FTask.MaxResults > 0) and (TempCount > FTask.MaxResults) then TempCount := FTask.MaxResults;
-            { AF-32: the newest are chosen above (the last N of /lastvisits); they are shown in
-              the order asked for - sort:time was taken and the list stayed by date }
+            { the newest are chosen above (the last N of /lastvisits); they are shown in the order
+              asked for (sort:time) }
             if (TempCount > 1) and (FTask.SortMethod <> SORT_LATEST_DOWN) then
               QuickSortResults(TempResults, 0, TempCount - 1, FTask.SortMethod);
-            { the place names are read once per row, from the cache only }
-            EnterCriticalSection(GeoCritSec);
-            try
-              for i := 0 to TempCount - 1 do
-              begin
-                c := FindGeoIndex(TempResults[i].DataString);
-                if c >= 0 then
-                begin
-                  TempResults[i].Location := string(GeoCache[c].Country);
-                  if string(GeoCache[c].City) <> '' then
-                    TempResults[i].Location := TempResults[i].Location + ', ' + string(GeoCache[c].City);
-                  TempResults[i].RiskLevel := GetRisk(c);
-                end
-                else if IsLocalAddress(TempResults[i].DataString) then
-                  TempResults[i].Location := 'Local network'
-                else
-                  TempResults[i].Location := 'Unknown';
-              end;
-            finally LeaveCriticalSection(GeoCritSec); end;
+            FillPlaces;
           end;
 
         TASK_UNIQUE_VISITS:
@@ -1139,24 +880,7 @@ begin
             end;
             if TempCount > 1 then QuickSortResults(TempResults, 0, TempCount - 1, FTask.SortMethod);
             if (FTask.MaxResults > 0) and (TempCount > FTask.MaxResults) then TempCount := FTask.MaxResults;
-            EnterCriticalSection(GeoCritSec);
-            try
-              for i := 0 to TempCount - 1 do
-              begin
-                c := FindGeoIndex(TempResults[i].DataString);
-                if c >= 0 then
-                begin
-                  TempResults[i].Location := string(GeoCache[c].Country);
-                  if string(GeoCache[c].City) <> '' then
-                    TempResults[i].Location := TempResults[i].Location + ', ' + string(GeoCache[c].City);
-                  TempResults[i].RiskLevel := GetRisk(c);
-                end
-                else if IsLocalAddress(TempResults[i].DataString) then
-                  TempResults[i].Location := 'Local network'
-                else
-                  TempResults[i].Location := 'Unknown';
-              end;
-            finally LeaveCriticalSection(GeoCritSec); end;
+            FillPlaces;
           end
           else
           begin
@@ -1214,27 +938,7 @@ begin
                 if (i mod OPTIMIZE_COUNT = 0) then Sleep(1);
               end;
             finally UniqueIPs.Free; end;
-            if FTask.Kind <> 1 then
-            begin
-              EnterCriticalSection(GeoCritSec);
-              try
-                for i := 0 to TempCount - 1 do
-                begin
-                  c := FindGeoIndex(TempResults[i].DataString);
-                  if c >= 0 then
-                  begin
-                    TempResults[i].Location := string(GeoCache[c].Country);
-                    if string(GeoCache[c].City) <> '' then
-                      TempResults[i].Location := TempResults[i].Location + ', ' + string(GeoCache[c].City);
-                    TempResults[i].RiskLevel := GetRisk(c);
-                  end
-                  else if IsLocalAddress(TempResults[i].DataString) then
-                    TempResults[i].Location := 'Local network'
-                  else
-                    TempResults[i].Location := 'Unknown';
-                end;
-              finally LeaveCriticalSection(GeoCritSec); end;
-            end;
+            if FTask.Kind <> 1 then FillPlaces;
             if TempCount > 1 then QuickSortResults(TempResults, 0, TempCount - 1, FTask.SortMethod);
           end;
 
@@ -1338,9 +1042,9 @@ begin
           end;
         TASK_ADVANCED_SEARCH:
           begin
-            { W6: the names are copied out under the lock and compared outside it. Counting the
-              distance between two nicks is the expensive part, and it used to happen with the
-              profiles held, so every join and every minute of play waited behind it. }
+            { The names are copied out under the lock and compared outside it: counting the distance
+              between two nicks is the expensive part, and every join and every minute of play would
+              wait behind it. }
             TargetNames := TStringList.Create;
             try
               for i := 0 to MaxIdx do
@@ -1397,9 +1101,9 @@ begin
                   TempResults[TempCount].TimePlayed := PlayTime;
                   Inc(TempCount);
                 end;
-                { AF-31: every account is compared and the best MaxResults are kept - stopping
-                  at the first MaxResults that passed the level left a perfect match further
-                  down the list out of the answer }
+                { every account is compared and the best MaxResults are kept: stopping at the first
+                  MaxResults that pass the level would leave a perfect match further down the list
+                  out of the answer }
                 if (FTask.MaxResults > 0) and (TempCount >= 2 * FTask.MaxResults) then
                 begin
                   QuickSortBySimilarity(TempResults, 0, TempCount - 1);
@@ -1585,26 +1289,15 @@ begin
                       HasMatch := False;
                       if (FTask.TargetIndex = i) then HasMatch := True
                       else begin
-                         case FTask.Kind of
-                            KIND_HWID: begin
-                               for j := 0 to Length(Profiles[i].OtherHWIDs) - 1 do
-                                  if GetOtherDataString(Profiles[i].OtherHWIDs[j]) = FTask.SearchPhrase then begin HasMatch := True; Break; end;
+                         { the whole value; a part of a name would find every "Player" on the server }
+                         List := OtherListOf(Profiles[i], FTask.Kind);
+                         if List <> nil then
+                            for j := 0 to High(List^) do begin
+                               CheckStr := GetOtherDataString(List^[j]);
+                               if FTask.Kind = KIND_NAME then HasMatch := SameText(CheckStr, FTask.SearchPhrase)
+                               else HasMatch := CheckStr = FTask.SearchPhrase;
+                               if HasMatch then Break;
                             end;
-                            KIND_STEAM: begin
-                               for j := 0 to Length(Profiles[i].OtherSteams) - 1 do
-                                  if GetOtherDataString(Profiles[i].OtherSteams[j]) = FTask.SearchPhrase then begin HasMatch := True; Break; end;
-                            end;
-                            KIND_NAME: begin
-                               { the same name, used at any time: a part of it would find every
-                                 "Player" on the server }
-                               for j := 0 to Length(Profiles[i].OtherNames) - 1 do
-                                  if SameText(GetOtherDataString(Profiles[i].OtherNames[j]), FTask.SearchPhrase) then begin HasMatch := True; Break; end;
-                            end;
-                            KIND_IP: begin
-                               for j := 0 to Length(Profiles[i].OtherIPs) - 1 do
-                                  if GetOtherDataString(Profiles[i].OtherIPs[j]) = FTask.SearchPhrase then begin HasMatch := True; Break; end;
-                            end;
-                         end;
                       end;
 
                       if HasMatch then begin
@@ -1705,13 +1398,7 @@ begin
         SetLength(Contexts[FTask.PlayerID].Result.Results, TempCount);
         for i := 0 to TempCount - 1 do Contexts[FTask.PlayerID].Result.Results[i] := TempResults[i];
 
-        Contexts[FTask.PlayerID].Result.MultiAccountsByNameCount := 0;
-
-        if FTask.TaskType = TASK_STATUSA then begin
-          Contexts[FTask.PlayerID].Result.MultiAccountsCount := TempCount;
-          Contexts[FTask.PlayerID].Result.MultiAccountsByNameCount := TempNameCount;
-          Contexts[FTask.PlayerID].Result.ProfileIndex := Subject;
-        end;
+        if FTask.TaskType = TASK_STATUSA then Contexts[FTask.PlayerID].Result.ProfileIndex := Subject;
         if Subject >= 0 then begin
           Contexts[FTask.PlayerID].Result.ActiveName := SubjectName;
           Contexts[FTask.PlayerID].Result.RegisterTime := SubjectHead.RegisterTime;
@@ -1947,10 +1634,9 @@ begin
         word: a file written before them simply has none, and an unknown word ends the
         reading. A damaged section ends it as well: the sections carry no length, so the ones
         after it cannot be found and are lost with it. }
-      { AF-28: a section whose magic word was read but whose content is cut short or does not
-        fit is an incomplete reading (CutSection names it): like a file that cannot be read, the
-        file stays as it is and nothing is saved over it - before, the rest went missing without
-        a word and the next save made that final }
+      { a section whose magic word was read but whose content is cut short or does not fit is an
+        incomplete reading (CutSection names it): like a file that cannot be read, the file stays as
+        it is and nothing is saved over it (that would make the loss of the rest final) }
       { (nothing of it when the file could not be opened: Ok is False then) }
       TailOk := Ok;
       CutSection := '';
@@ -1965,8 +1651,8 @@ begin
           for i := 0 to Count - 1 do
           begin
             if not GrabBytes(FS, VCount, SizeOf(VCount)) then begin TailOk := False; Break; end;
-            { an account with more visits than it may keep (VisitKeepCount = 0 wrote them all
-              in 2.0) is read whole and keeps the newest: refusing it ended the reading of the
+            { an account with more visits than it may keep (VisitKeepCount = 0 wrote them all in
+              2.0) is read whole and keeps the newest: refusing it would end the reading of the
               visits of every account after it, and of the Steam and the decisions sections }
             if (VCount < 0) or (VCount > MAX_VISITS_READ) or
                (Int64(VCount) * SizeOf(TVisitEntry) > FS.Size - FS.Position) then
@@ -2007,7 +1693,7 @@ begin
         end
         else
         begin
-          { an unknown word ends the reading, as it always did (a section of a newer version) }
+          { an unknown word ends the reading (a section of a newer version) }
           CutSection := '';
           Break;
         end;
@@ -2060,19 +1746,15 @@ begin
     end;
 
     { and on top of it whatever happened after the last full write - the decisions of the
-      admins as well: the journal holds all of them, and they used to be read from it and then
-      replaced by the older ones of the file }
-    if Settings.JournalSeconds > 0 then
-    begin
-      i := Length(Fresh);
-      JournalReplayed := JournalReplay(FFilePath, Fresh, i, FreshVerdicts, VerdictN);
-      if i > Length(Fresh) then SetLength(Fresh, i);
-    end;
+      admins as well: the journal holds all of them. Also when the journal is off now: the stop
+      before it was turned off wrote nothing else. }
+    i := Length(Fresh);
+    JournalReplayed := JournalReplay(FFilePath, Fresh, i, FreshVerdicts, VerdictN);
+    if i > Length(Fresh) then SetLength(Fresh, i);
 
-    { Everything is put right before a lock is taken: a date that is no date (a damaged file)
-      is taken as "never" - comparing one raised an exception on the game thread, at a join -
-      and every entry ever written used to be marked as the first one of its kind; the oldest
-      date says which one really was, so a file from an older version is put right here. }
+    { Everything is put right before a lock is taken: a date that is no date (a damaged file) is
+      taken as "never" - comparing one raises an exception on the game thread, at a join - and the
+      oldest entry of a kind is marked as the first one: older versions marked every entry. }
     Count := Length(Fresh);
     for i := 0 to Count - 1 do
     begin
@@ -2092,10 +1774,10 @@ begin
         Inc(KeptN);
       end;
     FreshVerdicts := nil;
-    { the room for new players is made here too: the lists change hands in one step under the
-      lock. They used to be copied there profile by profile while every join waited, into a list
-      made after the old one was thrown away - a list that could not be had any more (the memory
-      of a 32-bit server) left the server without any. }
+    { the room for new players is made here too: the lists change hands in one step under the lock.
+      Copied there profile by profile, every join would wait, and a list that cannot be had after
+      the old one is thrown away (the memory of a 32-bit server) would leave the server without
+      any. }
     SetLength(Fresh, Count + 100);
     for i := 0 to GeoN - 1 do
     begin
@@ -2142,10 +1824,10 @@ begin
         Exit;
       end;
 
-    { From here on every change is written to the journal as it happens. A journal that was put
-      on top of the file is not started again here: until the file holds what it gave, it is the
-      only copy of that on disk - started again empty, a second stop before the next full write
-      (a restart, a /recompile, an empty server that never writes) lost those changes. The file
+    { From here on every change is written to the journal as it happens. A journal that was put on
+      top of the file is not started again here: until the file holds what it gave, it is the only
+      copy of that on disk - started again empty, a second stop before the next full write (a
+      restart, a /recompile, an empty server that never writes) would lose those changes. The file
       is written at once instead (Save_After_Load), and that write starts the journal again. }
     if JournalReplayed > 0 then
       SaveAfterLoad := True
@@ -2261,10 +1943,7 @@ begin
         LockProfiles;
         try
           { the header of a profile says how many entries follow, so it is taken from the lists }
-          Profiles[i].Profile.OtherNamesCount := Length(Profiles[i].OtherNames);
-          Profiles[i].Profile.OtherSteamsCount := Length(Profiles[i].OtherSteams);
-          Profiles[i].Profile.OtherHWIDsCount := Length(Profiles[i].OtherHWIDs);
-          Profiles[i].Profile.OtherIPsCount := Length(Profiles[i].OtherIPs);
+          CountOthers(Profiles[i], Profiles[i].Profile);
           Chunk.WriteBuffer(Profiles[i].Profile, SizeOf(TBinaryProfile));
           for j := 0 to Length(Profiles[i].OtherNames) - 1 do Chunk.WriteBuffer(Profiles[i].OtherNames[j], SizeOf(TBinaryOtherData));
           for j := 0 to Length(Profiles[i].OtherSteams) - 1 do Chunk.WriteBuffer(Profiles[i].OtherSteams[j], SizeOf(TBinaryOtherData));
@@ -2275,9 +1954,9 @@ begin
       end;
       Spill(True);
 
-      { the number and the entries are taken under the same lock: a lookup that ended in between
-        used to leave one entry more in the file than its number said, and the reading stopped
-        there. They are copied, and written after the lock: a join waits for no disk. }
+      { the number and the entries are taken under the same lock: with a lookup that ends in between
+        the file would hold one entry more than its number says, and the reading would stop there.
+        They are copied, and written after the lock: a join waits for no disk. }
       EnterCriticalSection(GeoCritSec);
       try
         GeoN := GeoCount;
@@ -2336,12 +2015,12 @@ begin
         for i := 0 to VCount - 1 do Chunk.WriteBuffer(Verdicts[i], SizeOf(TPairVerdict));
       finally UnlockProfiles; end;
       Spill(True);
-      { on the disk before it takes the place of the file: a power cut right after the rename
-        left the new name on blocks that were never written }
+      { on the disk before it takes the place of the file: a power cut right after the rename would
+        leave the new name on blocks that were never written }
       if not Terminated and not SyncFileHandle(FS.Handle) then
       begin
-        { AF-29: a file the system could not put on the disk does not take the place of the old
-          one: the old file and the journal stay, and the save is a failed one }
+        { a file the system could not put on the disk does not take the place of the old one: the
+          old file and the journal stay, and the save is a failed one }
         LogEvent('the new database could not be put on the disk (the system refused to flush it): ' +
           TempPath + ' - the old file stays');
         raise EInOutError.Create('flush failed');
@@ -2350,10 +2029,9 @@ begin
     { a write that was stopped half way is no database: it stays in the .tmp and says so }
     if Terminated then Failed := True
     else begin
-      { The new file takes the place of the old one in one step, and the old one stays as .bak.
-        It used to be renamed to .bak first and the new one into its place after that: a server
-        killed in between started with no database at all, and its next write threw the .bak
-        away. }
+      { The new file takes the place of the old one in one step, and the old one stays as .bak. With
+        a rename to .bak first and one into its place after that, a server killed in between would
+        start with no database at all, and its next write would throw the .bak away. }
       BakPath := FFilePath + '.bak';
       if FileExists(FFilePath) then
         if not KeepAsBak(FFilePath, BakPath) then
@@ -2363,13 +2041,15 @@ begin
         { nothing was replaced: the old file is where it was, and the failure is reported }
         Failed := True
       else begin
+        { first: a server killed before this takes the shared database as it is at its next start,
+          without what waited here }
+        SharedAfterSave(FFilePath);
         { everything up to here is in the file now, so the journal starts again empty and
           a copy of the finished file is put aside }
         if Settings.JournalSeconds > 0 then JournalStart(FFilePath);
         { a database without accounts (the first write of a new one) is worth no copy, and its
           copy would hold off the first real one for BackupHours }
         if Count > 0 then KeepBackup(FFilePath);
-        SharedAfterSave(FFilePath);
       end;
     end;
   except
@@ -2403,7 +2083,7 @@ const
 { ForGen: the number of the slot (TPlayerContext.Gen) when the command was taken, -1 for a search
   that belongs to no command. A search that cannot be started raises, with the slot free again. }
 function StartSearch(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults: Integer; const SearchPhrase: string;
-  SearchAll, ComparePartial, FilterFirst, FilterLast, FilterAll: Boolean; ForGen: Integer): Integer;
+  SearchAll, ComparePartial, FilterFirst, FilterLast: Boolean; ForGen: Integer): Integer;
 var Task: TSearchTask; Old: TThread;
 begin
   if (PlayerID < 1) or (PlayerID > MAX_SLOTS) then Exit(SEARCH_GONE);
@@ -2427,7 +2107,7 @@ begin
   Task.PlayerID := PlayerID; Task.TaskType := TaskType; Task.Kind := Kind; Task.SortMethod := SortMethod;
   Task.TargetIndex := TargetIndex; Task.SearchPhrase := SearchPhrase; Task.SearchAll := SearchAll;
   Task.ComparePartial := ComparePartial; Task.FilterFirst := FilterFirst; Task.FilterLast := FilterLast;
-  Task.FilterAll := FilterAll; Task.MaxResults := MaxResults;
+  Task.MaxResults := MaxResults;
   Inc(Contexts[PlayerID].Gen);
   Task.Gen := Contexts[PlayerID].Gen;
 
@@ -2458,11 +2138,12 @@ begin
   end;
 end;
 
+{ FilterAll changes nothing; it is there for the callers of the function as it is exported }
 procedure Start_Search_Task(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults: Integer; SearchPhrase: PChar; SearchAll, ComparePartial, FilterFirst, FilterLast, FilterAll: Boolean); cdecl;
 begin
   try
     StartSearch(PlayerID, TaskType, Kind, SortMethod, TargetIndex, MaxResults, string(SearchPhrase), SearchAll,
-      ComparePartial, FilterFirst, FilterLast, FilterAll, -1);
+      ComparePartial, FilterFirst, FilterLast, -1);
   except
     ExportFailed('Start_Search_Task');
   end;
@@ -2500,10 +2181,10 @@ var
   { what Select_Task_Result took: a copy of the slot's result, made under the slot's lock }
   SelectedResult: TSearchResult;
 
-{ Select_Task_Result and the Get_Result_* below are not used by the script (it draws the tables
-  in the library, af_views.inc); they are kept for the test programs and for tools. The result
-  is copied under the slot's lock: a search that ends (or a player who leaves) replaces it while
-  the Get_Result_* read it, and the count could say more rows than the list had yet. }
+{ Select_Task_Result and the Get_Result_* below are not used by the script (it draws the tables in
+  the library, af_views.inc); they are kept for the test programs. The result is copied under the
+  slot's lock: a search that ends (or a player who leaves) replaces it while the Get_Result_* read
+  it, and the count could say more rows than the list had yet. }
 procedure Select_Task_Result(PlayerID: Integer); cdecl;
 begin
   try
@@ -2547,29 +2228,11 @@ begin
   end;
 end;
 
-function Get_Result_Player_ID(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); Result := ActiveResult^.PlayerID; end;
-
-function Get_Result_Task_Type(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); Result := ActiveResult^.TaskType; end;
-
-function Get_Result_Kind(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); Result := ActiveResult^.Kind; end;
-
-function Get_Result_Sort_Method(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); Result := ActiveResult^.SortMethod; end;
-
 function Get_Result_Count(): Integer; cdecl;
 begin if ActiveResult = nil then Exit(0); Result := ActiveResult^.ResultCount; end;
 
-function Get_Result_Execution_Time(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); Result := Round(ActiveResult^.ExecutionTime * 1000); end;
-
 function Get_Result_Item_Index(ItemIdx: Integer): Integer; cdecl;
 begin if ActiveResult = nil then Exit(-1); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].ProfileIndex else Result := -1; end;
-
-function Get_Result_Item_SubIndex(ItemIdx: Integer): Integer; cdecl;
-begin if ActiveResult = nil then Exit(-1); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].SubIndex else Result := -1; end;
 
 function Get_Result_Item_String(ItemIdx: Integer): PChar; cdecl;
 begin if ActiveResult = nil then Exit(''); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then begin TempStringResult := ActiveResult^.Results[ItemIdx].DataString; Result := PChar(TempStringResult); end else Result := ''; end;
@@ -2586,49 +2249,11 @@ begin if ActiveResult = nil then Exit('0'); if (ItemIdx >= 0) and (ItemIdx < Act
 function Get_Result_Item_LastUsedDate(ItemIdx: Integer): PChar; cdecl;
 begin if ActiveResult = nil then Exit('0'); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then TempStringResult := FloatToStr(ActiveResult^.Results[ItemIdx].LastUsedDate) else TempStringResult := '0'; Result := PChar(TempStringResult); end;
 
-function Get_Result_Item_NamesCount(ItemIdx: Integer): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].NamesCount else Result := 0; end;
-
-function Get_Result_Item_MatchType(ItemIdx: Integer): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].MatchType else Result := 0; end;
-
-function Get_Result_Multi_Accounts_ByName_Count(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); Result := ActiveResult^.MultiAccountsByNameCount; end;
-
-function Get_Result_Item_SteamsCount(ItemIdx: Integer): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].SteamsCount else Result := 0; end;
-
-function Get_Result_Item_HWIDsCount(ItemIdx: Integer): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].HWIDsCount else Result := 0; end;
-
 function Get_Result_Item_IPsCount(ItemIdx: Integer): Integer; cdecl;
 begin if ActiveResult = nil then Exit(0); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].IPsCount else Result := 0; end;
-
-function Get_Result_Active_Name(): PChar; cdecl;
-begin if ActiveResult = nil then Exit(''); TempStringResult := ActiveResult^.ActiveName; Result := PChar(TempStringResult); end;
 
 function Get_Result_Item_ActiveName(ItemIdx: Integer): PChar; cdecl;
 begin if ActiveResult = nil then Exit(''); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then begin TempStringResult := ActiveResult^.Results[ItemIdx].ActiveName; Result := PChar(TempStringResult); end else Result := ''; end;
 
-function Get_Result_Profile_Index(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(-1); Result := ActiveResult^.ProfileIndex; end;
-
-function Get_Result_Register_Time(): PChar; cdecl;
-begin if ActiveResult = nil then Exit('0'); TempStringResult := FloatToStr(ActiveResult^.RegisterTime); Result := PChar(TempStringResult); end;
-
-function Get_Result_Last_Played_Time(): PChar; cdecl;
-begin if ActiveResult = nil then Exit('0'); TempStringResult := FloatToStr(ActiveResult^.LastPlayedTime); Result := PChar(TempStringResult); end;
-
-function Get_Result_Time_Played(): PChar; cdecl;
-begin if ActiveResult = nil then Exit('0'); TempStringResult := IntToStr(ActiveResult^.TimePlayed); Result := PChar(TempStringResult); end;
-
-function Get_Result_Time_On_Spectator(): PChar; cdecl;
-begin if ActiveResult = nil then Exit('0'); TempStringResult := IntToStr(ActiveResult^.TimeOnSpectator); Result := PChar(TempStringResult); end;
-
-function Get_Result_Multi_Accounts_Count(): Integer; cdecl;
-begin if ActiveResult = nil then Exit(0); Result := ActiveResult^.MultiAccountsCount; end;
-
 function Get_Result_Item_Similarity(ItemIdx: Integer): Integer; cdecl;
 begin if ActiveResult = nil then Exit(0); if (ItemIdx >= 0) and (ItemIdx < ActiveResult^.ResultCount) then Result := ActiveResult^.Results[ItemIdx].Similarity else Result := 0; end;
-
-{ reads settings.ini; missing file = the values above, and the script is told about it }

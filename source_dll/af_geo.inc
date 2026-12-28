@@ -11,8 +11,8 @@ const
   GEO_PAUSE_FIRST = 60;
   GEO_PAUSE_MAX = 1800;
   { The service says how long to wait when its minute is used up (X-Ttl, at most 60 seconds in
-    practice); a longer wait than this is not taken from an answer that came over plain HTTP,
-    where anyone on the way can write it - 99999999 stopped every lookup until the restart. }
+    practice); a longer wait than this is not taken from an answer that came over plain HTTP, where
+    anyone on the way can write it - 99999999 would stop every lookup until the restart. }
   GEO_TTL_MAX = 300;
   { An answer is a few hundred bytes; one bigger than this, headers included, is refused before
     it is all read, so up to MaxLookups of them never fill the memory of the server. }
@@ -55,6 +55,9 @@ begin
   Part(string(G.City));
 end;
 
+{ A lookup of IP on a thread of its own, unless the address is local, its lookup runs already or
+  failed a short while ago, or enough of them are running. The script asks for a new address 60
+  times a second until it has a place, so these limits are what keeps the server alive. }
 procedure StartGeoLookup(const IP: string);
 var
   k: Integer;
@@ -78,13 +81,11 @@ begin
     if (k >= 0) and (Int64(T div 1000) - StrToInt64Def(GeoFailed.ValueFromIndex[k], 0) < Settings.GeoRetrySeconds) then Exit;
     GeoPending.Add(IP);
     if Settings.Trace then TraceStep('geo lookup of ' + IP + ' started');
-    Inc(GeoThreadsRunning);
     try
       StartBackground(TGeoThread.Create(IP));
       GeoAsked[GeoAskedNext] := T;
       GeoAskedNext := (GeoAskedNext + 1) mod GEO_PER_MINUTE;
     except
-      Dec(GeoThreadsRunning);
       GeoPending.Delete(GeoPending.IndexOf(IP));
     end;
   finally
@@ -102,8 +103,6 @@ var
 begin
   EnterCriticalSection(GeoCritSec);
   try
-    if GeoThreadsRunning > 0 then
-      Dec(GeoThreadsRunning);
     k := GeoPending.IndexOf(IP);
     if k >= 0 then GeoPending.Delete(k);
     k := GeoFailed.IndexOfName(IP);
@@ -146,10 +145,10 @@ begin
   end;
 end;
 
-{ The limits of one lookup, checked at every read of the connection. TimeoutMs of the client
-  holds for each read alone, so an answer that came a byte at a time kept the thread for hours,
-  longer than the end of the library waits for it; the whole lookup now ends after twice
-  TimeoutMs (and the read running then), whatever the other side sends. }
+{ The limits of one lookup, checked at every read of the connection. TimeoutMs of the client holds
+  for each read alone, so an answer that comes a byte at a time could keep the thread for hours,
+  longer than the end of the library waits for it: the whole lookup ends after twice TimeoutMs (and
+  the read running then), whatever the other side sends. }
 type
   EGeoLimit = class(Exception);
 
@@ -230,10 +229,10 @@ begin
   end;
 end;
 
-{ The text of one string field of the flat object ip-api.com answers with, as UTF-8 bytes, read
-  byte by byte out of the body. No conversion of the run time library touches it: on a Linux
-  server without a locale the letters outside ASCII came out as "?" ("Poland, ?wilcza"). Def when
-  the field is not there or is not a string. }
+{ The text of one string field of the flat object ip-api.com answers with, as UTF-8 bytes, read byte
+  by byte out of the body. No conversion of the run time library touches it: on a Linux server
+  without a locale the letters outside ASCII would come out as "?" ("Poland, ?wilcza"). Def when the
+  field is not there or is not a string. }
 function JsonField(const Body, Name, Def: string): string;
 var
   p, n: Integer;
@@ -325,8 +324,7 @@ begin
     begin
       Part := Copy(Body, Starts[Depth - 1], p - Starts[Depth - 1] + 1);
       Dec(Depth);
-      { an exact "steamid":"..." missed a player written as "steamid": "...", the way Steam
-        writes it: the name then came from fpjson ("?" on Linux) and the country was lost }
+      { not by the exact text "steamid":"...": Steam writes a space behind the colon }
       if JsonHasPair(Part, Key, Value) then
       begin
         Result := Part;
@@ -375,8 +373,7 @@ begin
 
       JData := GetJSON(AsUtf8(Response));
       try
-        { an answer that is not an object, or has no status, is no place (it used to end in an
-          access violation that only the except below caught) }
+        { an answer that is not an object, or has no status, is no place }
         if (JData is TJSONObject) and (TJSONObject(JData).Get('status', '') = 'success') then
         begin
           JObj := TJSONObject(JData);
@@ -496,13 +493,8 @@ begin
 end;
 
 procedure SetOtherDataString(var Data: TBinaryOtherData; const Value: string);
-var Len: Integer;
 begin
-  Len := Length(Value);
-  if Len > MAX_STRING_LEN then Len := MAX_STRING_LEN;
-  FillChar(Data.DataString, MAX_STRING_LEN, 0);
-  if Len > 0 then Move(Value[1], Data.DataString, Len);
-  Data.DataLen := Len;
+  PutText(Data.DataString, Data.DataLen, MAX_STRING_LEN, Value);
 end;
 
 { With Trace = 1 every step of the library is appended to logs/antifake/trace.log, one line at
@@ -577,7 +569,7 @@ function VisitWanted(const V: TVisitEntry; FromT, ToT: Double; OnlyMasked, OnlyC
 begin
   Result := False;
   if (FromT > 0) and (V.Started < FromT) then Exit;
-  { the end is the midnight after the last day and belongs to the next one (AF-21) }
+  { the end is the midnight after the last day and belongs to the next one }
   if (ToT > 0) and (V.Started >= ToT) then Exit;
   if OnlyMasked and ((V.Flags and (VF_PROXY or VF_HOSTING)) = 0) then Exit;
   if OnlyClean and ((V.Flags and (VF_PROXY or VF_HOSTING)) <> 0) then Exit;
@@ -705,10 +697,10 @@ const
     more is a damaged count, not a list }
   MAX_VISITS_READ = 100000;
 
-{ How many visits an account keeps. VisitKeepCount = 0 ("no limit") is the most any account
-  can hold: the file, the journal and the exchange of Engine = mysql carry no more than that,
-  and an account with more used to end the reading of everything after it. 2.2.0: the limit in
-  effect (af_settings.inc), and the most while the cutting is held. }
+{ How many visits an account keeps. VisitKeepCount = 0 ("no limit") is the most any account can
+  hold: the file, the journal and the exchange of Engine = mysql carry no more than that, and an
+  account with more would end the reading of everything after it. It is the limit in effect
+  (af_settings.inc), and the most while the cutting is held. }
 function VisitLimit: Integer;
 begin
   if RetentionHold <> HOLD_NONE then
@@ -869,7 +861,7 @@ begin
       MarkDirty(Index);
 end;
 
-{ the script calls Add_Time_Sample (AF-11); this one stays for older scripts and the tests }
+{ the script calls Add_Time_Sample; this one stays for the scripts before 2.2.1 and the tests }
 procedure Visit_Note(Index: Integer; Name, Hwid, IP: PChar; AddSeconds: Integer); cdecl;
 var
   GeoIdx, Conf: Integer;
@@ -962,6 +954,60 @@ begin
             (Length(Profiles[Index].OtherHWIDs) = 0) and (Length(Profiles[Index].OtherIPs) = 0);
 end;
 
+{ whether an account other than Index has this address; the caller holds ProfilesCritSec }
+function AddressOfOthers(const IP: string; Index: Integer): Boolean;
+var
+  j: Integer;
+begin
+  j := IndexFirst(IpIndex, IP);
+  while (j >= 0) and (j < IpIndex.Count) and (IpIndex[j] = IP) do
+  begin
+    if Integer(PtrInt(IpIndex.Objects[j])) <> Index then Exit(True);
+    Inc(j);
+  end;
+  Result := False;
+end;
+
+{ the addresses of account Index (P, what it holds or held) that no other one has; the caller
+  holds ProfilesCritSec }
+procedure OwnAddresses(const P: TProfileData; Index: Integer; Into: TStringList);
+
+  procedure One(const IP: string);
+  begin
+    if (IP <> '') and not AddressOfOthers(IP, Index) then Into.Add(IP);
+  end;
+
+var
+  k: Integer;
+begin
+  for k := 0 to High(P.OtherIPs) do One(GetOtherDataString(P.OtherIPs[k]));
+  for k := 0 to High(P.Visits) do One(string(P.Visits[k].IP));
+end;
+
+{ The places of addresses nobody has any more go out of the memory, and so out of the file; with
+  FromDatabase they go out of the shared database too, with the next exchange. }
+procedure ForgetPlaces(Addresses: TStringList; FromDatabase: Boolean);
+var
+  k, g, P: Integer;
+begin
+  EnterCriticalSection(GeoCritSec);
+  try
+    for k := 0 to Addresses.Count - 1 do
+    begin
+      if FromDatabase and SharedOn then SharedGeoGone.Add(Addresses[k]);
+      g := FindGeoIndex(Addresses[k]);
+      if g < 0 then Continue;
+      IndexRemove(GeoIndex, Addresses[k], g);
+      { the last one takes its place }
+      Dec(GeoCount);
+      if g = GeoCount then Continue;
+      GeoCache[g] := GeoCache[GeoCount];
+      P := IndexFirst(GeoIndex, string(GeoCache[g].IP));
+      if P >= 0 then GeoIndex.Objects[P] := TObject(PtrInt(g));
+    end;
+  finally LeaveCriticalSection(GeoCritSec); end;
+end;
+
 function GetProfileActiveName(Index: Integer): string;
 begin
   if (Index >= 0) and (Index < ProfileCount) then
@@ -970,16 +1016,9 @@ begin
 end;
 
 procedure SetProfileActiveName(Index: Integer; const Value: string);
-var Len: Integer;
 begin
   if (Index >= 0) and (Index < ProfileCount) then
-  begin
-    Len := Length(Value);
-    if Len > MAX_STRING_LEN then Len := MAX_STRING_LEN;
-    FillChar(Profiles[Index].Profile.ActiveName, MAX_STRING_LEN, 0);
-    if Len > 0 then Move(Value[1], Profiles[Index].Profile.ActiveName, Len);
-    Profiles[Index].Profile.ActiveNameLen := Len;
-  end;
+    with Profiles[Index].Profile do PutText(ActiveName, ActiveNameLen, MAX_STRING_LEN, Value);
 end;
 
 function GetProfileActiveSteam(Index: Integer): string;
@@ -990,16 +1029,9 @@ begin
 end;
 
 procedure SetProfileActiveSteam(Index: Integer; const Value: string);
-var Len: Integer;
 begin
   if (Index >= 0) and (Index < ProfileCount) then
-  begin
-    Len := Length(Value);
-    if Len > 31 then Len := 31;
-    FillChar(Profiles[Index].Profile.ActiveSteam, 32, 0);
-    if Len > 0 then Move(Value[1], Profiles[Index].Profile.ActiveSteam, Len);
-    Profiles[Index].Profile.ActiveSteamLen := Len;
-  end;
+    with Profiles[Index].Profile do PutText(ActiveSteam, ActiveSteamLen, High(ActiveSteam), Value);
 end;
 
 function GetProfileActiveHWID(Index: Integer): string;
@@ -1010,16 +1042,9 @@ begin
 end;
 
 procedure SetProfileActiveHWID(Index: Integer; const Value: string);
-var Len: Integer;
 begin
   if (Index >= 0) and (Index < ProfileCount) then
-  begin
-    Len := Length(Value);
-    if Len > 31 then Len := 31;
-    FillChar(Profiles[Index].Profile.ActiveHWID, 32, 0);
-    if Len > 0 then Move(Value[1], Profiles[Index].Profile.ActiveHWID, Len);
-    Profiles[Index].Profile.ActiveHWIDLen := Len;
-  end;
+    with Profiles[Index].Profile do PutText(ActiveHWID, ActiveHWIDLen, High(ActiveHWID), Value);
 end;
 
 function GetProfileActiveIP(Index: Integer): string;
@@ -1030,16 +1055,9 @@ begin
 end;
 
 procedure SetProfileActiveIP(Index: Integer; const Value: string);
-var Len: Integer;
 begin
   if (Index >= 0) and (Index < ProfileCount) then
-  begin
-    Len := Length(Value);
-    if Len > 23 then Len := 23;
-    FillChar(Profiles[Index].Profile.ActiveIP, 24, 0);
-    if Len > 0 then Move(Value[1], Profiles[Index].Profile.ActiveIP, Len);
-    Profiles[Index].Profile.ActiveIPLen := Len;
-  end;
+    with Profiles[Index].Profile do PutText(ActiveIP, ActiveIPLen, High(ActiveIP), Value);
 end;
 
 function ContainsText(const AText, ASubText: string): Boolean;
@@ -1095,18 +1113,4 @@ begin
   until I > J;
   if Left < J then QuickSortByRank(Arr, Left, J);
   if I < Right then QuickSortByRank(Arr, I, Right);
-end;
-
-procedure QuickSortByNameLen(var Arr: array of TSearchResultItem; Left, Right: Integer);
-var I, J: Integer; Pivot, Temp: TSearchResultItem;
-begin
-  if Left >= Right then Exit;
-  I := Left; J := Right; Pivot := Arr[(Left + Right) div 2];
-  repeat
-    while Length(Arr[I].DataString) < Length(Pivot.DataString) do Inc(I);
-    while Length(Arr[J].DataString) > Length(Pivot.DataString) do Dec(J);
-    if I <= J then begin Temp := Arr[I]; Arr[I] := Arr[J]; Arr[J] := Temp; Inc(I); Dec(J); end;
-  until I > J;
-  if Left < J then QuickSortByNameLen(Arr, Left, J);
-  if I < Right then QuickSortByNameLen(Arr, I, Right);
 end;
