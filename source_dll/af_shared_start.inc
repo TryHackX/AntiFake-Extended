@@ -385,6 +385,69 @@ begin
   finally UnlockProfiles; end;
 end;
 
+{ At a start from the file: rows this server knows by their number that the database has not - it came back from a copy older
+  than those accounts. They go in again whole, under the same numbers, from this file. What such an account was sent with is
+  its state of now, so another server that has it too adds nothing twice. The numbers stay theirs before anything is sent. }
+function SharedPutBack(C: TMyConnection): Integer;
+var
+  R: TMyResult;
+  There: array of Byte;
+  i, G, Top: Integer;
+begin
+  Result := 0;
+  Top := 0;
+  There := nil;
+  LockProfiles;
+  try
+    for i := 0 to Min(ProfileCount, Length(SharedGlobal)) - 1 do Top := Max(Top, SharedGlobal[i]);
+  finally UnlockProfiles; end;
+  if Top <= 0 then Exit;
+  SetLength(There, Top + 1);
+  FillChar(There[0], Length(There), 0);
+  C.Exec('START TRANSACTION');
+  try
+    SharedMeta(C, 'seq', True);
+    SharedNextAbove(C, Top);
+    R := C.Query('SELECT id FROM af_db_profiles WHERE id BETWEEN 1 AND ' + MyInt(Top));
+    try
+      for i := 0 to R.RowCount - 1 do There[R.Int(i, 0)] := 1;
+    finally R.Free; end;
+    C.Exec('COMMIT');
+  except
+    try C.Exec('ROLLBACK'); except end;
+    raise;
+  end;
+  LockProfiles;
+  try
+    for i := 0 to Min(ProfileCount, Length(SharedGlobal)) - 1 do
+    begin
+      G := SharedGlobal[i];
+      if (G <= 0) or (G > Top) or (There[G] <> 0) or ProfileIsEmpty(i) then Continue;
+      if SharedDirtyArr[i] = 0 then
+      begin
+        SharedBase[i] := SharedPackData(Profiles[i]);
+        SharedDirtyArr[i] := 1;
+      end;
+      Inc(Result);
+    end;
+  finally UnlockProfiles; end;
+end;
+
+{ The accounts of the file make room for those of the database, and nothing says whether they are in it (this server joined
+  once, but the numbers beside the file are gone - or the number was another server's): the file and its journal stay under a
+  name of their own. '' when they could not be kept. }
+function SharedKeepReplaced(const FilePath: string): string;
+var
+  Aside: string;
+begin
+  Result := '';
+  if not FileExists(FilePath) then Exit;
+  Aside := FilePath + '.replaced-' + FormatDateTime('yyyymmdd-hhnnss', Now);
+  if not KeepAsBak(FilePath, Aside) then Exit;
+  if FileExists(JournalNameFor(FilePath)) then CopyFileTo(JournalNameFor(FilePath), Aside + '.jrn');
+  Result := ExtractFileName(Aside);
+end;
+
 { Engine = mysql, on the thread that reads the database file, after the file (and its journal)
   is in memory. True when the accounts come from the shared database now - they carry its
   numbers, and the file is to be written from them. False when the database could not be
@@ -394,14 +457,17 @@ end;
 function SharedStart(const FilePath: string; AllowOffline: Boolean; out Note: string): Boolean;
 var
   C: TMyConnection;
-  HasDisk, Queued: Boolean;
+  HasDisk, Queued, KeepOld: Boolean;
   Seq, Size: Int64;
   T, TL: Double;
   Part, Why: string;
+  Had, i: Integer;
 begin
   Result := False;
   Note := '';
   Queued := False;
+  KeepOld := False;
+  Had := 0;
   SharedStopping := False;
   { a new run: the other servers are read again before anything is cut (af_web.inc) }
   WebStartRun;
@@ -415,6 +481,9 @@ begin
     SharedFailures := 0;
     SharedLastError := '';
     SharedSeqBack := '';
+    SharedTwin := False;
+    SharedRunNo := (DateTimeToUnix(NowUtc) shl 22) or Int64((LongWord(GetProcessID) xor LongWord(GetTickCount64)) and $3FFFFF);
+    SharedRunSaid := False;
     SharedRounds := 0;
     SharedWritten := 0;
     SharedRead := 0;
@@ -432,6 +501,8 @@ begin
   finally LeaveCriticalSection(SharedCS); end;
   LockProfiles;
   try
+    for i := 0 to ProfileCount - 1 do
+      if not ProfileIsEmpty(i) then Inc(Had);
     SharedForget;
     HasDisk := SharedReadDisk(Seq);
     SharedOn := True;
@@ -453,6 +524,7 @@ begin
       ConnectMysql(C);
       C.Exec('SET SESSION innodb_lock_wait_timeout = 600');
       SharedPrepare(C);
+      SharedRunSay(C);
       if SharedMeta(C, 'joined_' + IntToStr(Settings.MysqlServerId), False) < 0 then
       begin
         { the first start of this server on this database; what lay beside the file belonged to
@@ -470,6 +542,9 @@ begin
         { what changed here while the database could not be reached goes in before it is read }
         SharedQueueLocal;
         Queued := True;
+        i := SharedPutBack(C);
+        if i > 0 then Note := Format('%d accounts were not in the database any more (a restored copy?) and went back into it ' +
+          'from this server', [i]);
         DropMysqlConnection(C);
         { all of it, AFS_PUSH profiles per exchange, before the database is read }
         repeat
@@ -479,11 +554,22 @@ begin
         ConnectMysql(C);
       end
       else
+      begin
         Note := 'nothing beside the file says which account here is which in the database, so the ' +
           'database is taken as it is';
+        KeepOld := Had > 0;
+      end;
       if not SharedReadAll(C, Part) then raise Exception.Create(Part);
       if Note <> '' then Note := Note + '; ';
       Note := Note + Part;
+      { only now: a start that fails before this writes no new file and would leave one more copy }
+      if KeepOld then
+      begin
+        Part := SharedKeepReplaced(FilePath);
+        if Part <> '' then
+          Note := Note + Format('; the file this server had (%d accounts) is kept as %s - if MysqlServerId = %d is the number ' +
+            'of another server, give this one its own and put that file back', [Had, Part, Settings.MysqlServerId]);
+      end;
       EnterCriticalSection(SharedCS);
       try
         SharedOnline := True;
@@ -585,10 +671,12 @@ begin
   end;
 end;
 
-function SharedWentBack: Boolean;
+{ the exchange stands still until the next start; Twin: because of another server with the same number }
+function SharedPaused(out Twin: Boolean): Boolean;
 begin
   EnterCriticalSection(SharedCS);
   Result := SharedSeqBack <> '';
+  Twin := SharedTwin;
   LeaveCriticalSection(SharedCS);
 end;
 

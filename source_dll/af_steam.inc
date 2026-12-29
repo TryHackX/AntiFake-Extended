@@ -829,6 +829,61 @@ begin
   Result := PChar(TempStringResult);
 end;
 
+{ What the admins read behind the country of somebody who joins: a VPN or a proxy, the address of a server room, a ban on
+  Steam of the last year. '' for nothing of it, 'Locating...' while the first answer of Steam about the account is on its way.
+  It informs and accuses nobody: the services that tell a VPN are wrong now and then. }
+function Get_Join_Mark(IP: PChar; Index: Integer): PChar; cdecl;
+const
+  FRESH_BAN_DAYS = 365;
+var
+  R, Id64: string;
+  Geo, Days: Integer;
+
+  procedure Add(const S: string);
+  begin
+    if R <> '' then R := R + ', ';
+    R := R + S;
+  end;
+
+begin
+  R := '';
+  Id64 := '';
+  try
+    if GrabLock(GeoCritSec, 5) then
+    try
+      Geo := FindGeoIndex(string(IP));
+      if Geo >= 0 then
+      begin
+        if GeoCache[Geo].IsProxy = 1 then Add('VPN');
+        if GeoCache[Geo].IsHosting = 1 then Add('server room');
+      end;
+    finally LeaveCriticalSection(GeoCritSec); end;
+    if (Settings.SteamKey <> '') and GrabProfiles(5) then
+    try
+      if (Index >= 0) and (Index < ProfileCount) then
+      begin
+        if Profiles[Index].Steam.Fetched <= 0 then
+          Id64 := SteamToId64(Copy(Profiles[Index].Profile.ActiveSteam, 1, Profiles[Index].Profile.ActiveSteamLen))
+        else if (Profiles[Index].Steam.VacBans > 0) or (Profiles[Index].Steam.GameBans > 0) then
+        begin
+          Days := Profiles[Index].Steam.DaysSinceLastBan + Trunc(Now - Profiles[Index].Steam.Fetched);
+          if (Days >= 0) and (Days <= FRESH_BAN_DAYS) then Add(Format('banned on Steam %d days ago', [Days]));
+        end;
+      end;
+    finally UnlockProfiles; end;
+    if (Id64 <> '') and GrabLock(SteamCS, 5) then
+    try
+      if (SteamRefusedKey <> Settings.SteamKey) and (SteamBusy or ((SteamQueue <> nil) and (SteamQueue.IndexOf(Id64) >= 0))) then
+        R := 'Locating...';
+    finally LeaveCriticalSection(SteamCS); end;
+  except
+    ExportFailed('Get_Join_Mark');
+    R := '';
+  end;
+  TempStringResult := R;
+  Result := PChar(TempStringResult);
+end;
+
 { What an admin says about a pair, written down (VERDICT_NONE takes it back): '' when it is, else
   why not. A new decision only about two accounts that hold someone: an emptied number (a
   correction, the cleanup) would pass it on to the next player who gets it. The caller holds

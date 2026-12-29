@@ -158,6 +158,12 @@ def main():
         print('\n'.join(l[:200] for l in text.splitlines() if 'rror' in l or 'atal' in l)[:2000])
         raise SystemExit('The library does not build: see %s' % log)
 
+    # ---- the installer, on a made-up server
+    if not args.only or any(word in 'install' for word in args.only):
+        begun = time.monotonic()
+        code = run([sys.executable, '-I', '-X', 'utf8', '-B', source / 'tests' / 'install_test.py'], source, logs / 'install.log')
+        results.append(('install', 'FAILED' if code else 'ok', 'see %s' % logs if code else '', time.monotonic() - begun))
+
     # ---- the programs, each with its units in a folder of its own
     names = [t for t in TESTS if not args.only or any(word in t for word in args.only)]
     helpers = [n for n, users in (('mkdb', ('afconv', 'afmysql', 'afshared', 'aftest')), ('afforget', ('afweb',))) if set(users) & set(names)]

@@ -749,6 +749,9 @@ begin
     Scalar('SELECT COUNT(*) FROM af_db_profiles WHERE computer = ''HWIDTWIN''') = '2');
 
   { ---- 11. an older copy of the database is put back while the servers run ---- }
+  for k := 1 to 3 do
+    A.Login(PChar('Late ' + IntToStr(k)), PChar('S77740' + IntToStr(k)), PChar('HWIDLATE' + IntToStr(k)), PChar('10.7.8.1' + IntToStr(k)), True);
+  Check('three new players on server 11 (part 11b takes them out)', WaitScalar('SELECT COUNT(*) FROM af_db_profiles WHERE steam LIKE ''S77740_''', '3'));
   Check('nothing waits for an admin of server 11', StrPas(A.Warning()) = '');
   C.Exec('UPDATE af_db_meta SET value = value - 5 WHERE name = ''seq''');
   k := 0;
@@ -759,6 +762,46 @@ begin
   k := 0;
   while (k < 50) and not LogHas('shared database: the database went back (its newest change is number') do begin Sleep(100); Inc(k); end;
   Check('and so has the log', k < 50);
+
+  { ---- 11b. and the servers start on it: the copy is older than three accounts of server 11 ---- }
+  Close(A);
+  Close(B);
+  S := Scalar('SELECT MAX(id) FROM af_db_profiles');
+  Told := Scalar('SELECT GROUP_CONCAT(CONCAT(id, ''='', name, ''/'', time_played) ORDER BY id) FROM af_db_profiles WHERE id > ' + S + ' - 3');
+  C.Exec('DELETE FROM af_db_profiles WHERE id > ' + S + ' - 3');
+  C.Exec('UPDATE af_db_meta SET value = ' + S + ' - 2 WHERE name = ''next_profile''');
+  Open(A);
+  WriteIni(A, 'mysql', ParamStr(4));
+  Load(A);
+  WriteLn('       S11: ', StrPas(A.LoadNote()));
+  Check('the accounts made after the copy are back under their numbers', Scalar('SELECT GROUP_CONCAT(CONCAT(id, ''='', name, ''/'', time_played) ' +
+    'ORDER BY id) FROM af_db_profiles WHERE id > ' + S + ' - 3') = Told);
+  Check('and the start says how many', Pos('3 accounts were not in the database any more', StrPas(A.LoadNote())) > 0);
+  Check('no new account gets a number of theirs', Scalar('SELECT value > ' + S + ' FROM af_db_meta WHERE name = ''next_profile''') = '1');
+  Ja := A.Login(PChar('Newer'), PChar('S777201'), PChar('HWIDNEWER'), PChar('10.7.8.1'), True);
+  Check('a new player gets the next one', (Ja >= 0) and WaitScalar('SELECT COUNT(*) FROM af_db_profiles WHERE steam = ''S777201'' AND id > ' + S, '1'));
+
+  { ---- 12. a second server with the number of a running one ---- }
+  DeleteMatching(ExpandFileName('afshared-b.dat*'));
+  DeleteFile(ChangeFileExt(B.Db, '.shared'));
+  B.Id := A.Id;
+  Open(B);
+  WriteIni(B, 'local', ParamStr(4));
+  Load(B);
+  B.Login(PChar('Only here'), PChar('S777301'), PChar('HWIDONLY'), PChar('10.7.9.1'), True);
+  Close(B);
+  Open(B);
+  WriteIni(B, 'mysql', ParamStr(4));
+  Load(B);
+  WriteLn('       twin: ', StrPas(B.LoadNote()));
+  Check('its file is kept beside the new one', (CountMatching(B.Db + '.replaced-*') - CountMatching(B.Db + '.replaced-*.jrn') = 1) and
+    (Pos('is kept as', StrPas(B.LoadNote())) > 0));
+  k := 0;
+  while (k < 200) and (StrPas(A.Warning()) = '') do begin Sleep(100); Inc(k); end;
+  S := StrPas(A.Warning());
+  Check('the admins of the first one hear of the other', (Pos('Another running server has MysqlServerId = ', S) > 0) and (Length(S) <= 100));
+  Check('and its exchange is paused', Pos('paused: another running server uses MysqlServerId = ', StrPas(A.Status())) > 0);
+  Check('the second one goes on', (StrPas(B.Warning()) = '') and (Pos('exchanging every', StrPas(B.Status())) > 0));
 
   Close(A);
   Close(B);

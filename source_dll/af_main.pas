@@ -62,7 +62,7 @@ exports
   Add_Profile_Time, Update_Other_Time_Value, Find_Profile_By_Steam, Find_Profile_By_HWID,
   Login_Player, Get_Login_Result, Rollback_Profile_Changes, Count_Login_Rest, Add_Time_Sample,
   Start_Save_Binary, Is_Save_Complete, Is_Save_Error, Is_Save_In_Progress, Cleanup,
-  Check_And_Update_Geo, Get_Geo_String, Get_Geo_Join_String,
+  Check_And_Update_Geo, Get_Geo_String, Get_Geo_Join_String, Get_Join_Mark,
   { the website }
   Set_Server_Info, Get_Settings_Gen, Get_Settings_Json, Settings_Edit_Preview, Retention_Preview;
 

@@ -1086,6 +1086,8 @@ end;
 { What waits for an admin, in one line; '' when nothing does. The script asks once a second and shows
   it once to every admin in the game, also to one who comes an hour later. }
 function Admin_Warning(): PChar; cdecl;
+var
+  Twin: Boolean;
 begin
   TempStringResult := '';
   try
@@ -1095,8 +1097,14 @@ begin
       TempStringResult := 'settings.ini: ' + Settings.Setup + ' - this server uses its file alone.'
     else if Settings.RetBad <> [] then
       TempStringResult := 'settings.ini: a limit of [Retention] has no valid value, so nothing is cut (/storage retention).'
-    else if SharedWentBack then
-      TempStringResult := 'The shared database went back to an older copy, nothing is exchanged: start every server again.';
+    else if SharedPaused(Twin) then
+    begin
+      if Twin then
+        TempStringResult := Format('Another running server has MysqlServerId = %d too: give each its own and start both again.',
+          [Settings.MysqlServerId])
+      else
+        TempStringResult := 'The shared database went back to an older copy, nothing is exchanged: start every server again.';
+    end;
   except
     ExportFailed('Admin_Warning');
     TempStringResult := '';

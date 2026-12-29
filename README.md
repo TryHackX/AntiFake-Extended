@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.5.0
+# AntiFake Extended System Advanced 2.6.0
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -25,13 +25,14 @@ and does not get in its way.
 12. [Every setting](#every-setting)
 13. [Building from source](#building-from-source)
 14. [Troubleshooting](#troubleshooting)
-15. [Changes in 2.5.0](#changes-in-250)
-16. [Changes in 2.4.0](#changes-in-240)
-17. [Changes in 2.3.0](#changes-in-230)
-18. [Changes in 2.2.1](#changes-in-221)
-19. [Changes in 2.2.0](#changes-in-220)
-20. [Changes in 2.1.1](#changes-in-211)
-21. [Changes in 2.1](#changes-in-21)
+15. [Changes in 2.6.0](#changes-in-260)
+16. [Changes in 2.5.0](#changes-in-250)
+17. [Changes in 2.4.0](#changes-in-240)
+18. [Changes in 2.3.0](#changes-in-230)
+19. [Changes in 2.2.1](#changes-in-221)
+20. [Changes in 2.2.0](#changes-in-220)
+21. [Changes in 2.1.1](#changes-in-211)
+22. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -74,21 +75,37 @@ each for a limited time.
 
 ## Installation
 
-1. Copy the `AntiFake-Extended` folder into `scripts/`. **The folder name must not contain a
-   space**: ScriptCore refuses to load a library from a path with one.
-2. Add the script in `scripts/scripts.ini` the way you add any other.
-3. On Linux, build the library once: `sh source_dll/build.sh` (see [Building from source](#building-from-source)).
-4. Start the server. `nickreg/antifake.dat` appears by itself, and the folders `nickreg`,
+AntiFake works alone: it needs neither ZitroStats nor a website. Extract the release into a
+folder of its own - not into the server - and with the server stopped run there (Python 3.9 or
+newer):
+
+```
+python3 install.py /srv/soldat/ctf
+```
+
+`/srv/soldat/ctf` is the folder with `server.ini`. The same command installs AntiFake and, when it
+is there already, upgrades it: it replaces the script and the library together, removes the
+compiled script of the old version (`antifake.psb`), and leaves `settings.ini` and the database as
+they are. What it replaced goes to `antifake-program/` in the server folder; copied back over the
+new files it is the way back. `--settings privacy-strict` starts a new installation with one of the
+files of `Example-configs/`.
+
+**By hand:** copy the `AntiFake-Extended` folder into `scripts/` (**the folder name must not contain
+a space**: ScriptCore refuses to load a library from a path with one). For an upgrade replace
+`antifake.pas` and the library of the same release together and delete `antifake.psb`: the server
+may run that one instead of compiling the new `antifake.pas`.
+
+Then, for a new installation:
+
+1. Set `Scripting=1` under `[NETWORK]` and `AllowDlls=1` under `[ScriptCore3]` in `server.ini`.
+2. On Linux the library of the release needs a 32-bit glibc 2.34 or newer; on an older system build
+   it there: `sh source_dll/build.sh` (see [Building from source](#building-from-source)). It puts
+   the new library in under another name and renames it over the old one: a running server keeps the
+   library it loaded and takes the new one at its next start or `/recompile`.
+3. Start the server. `nickreg/antifake.dat` appears by itself, and the folders `nickreg`,
    `nickreg/backup` and `logs/antifake` are made when they are missing. A database of an older
    version in the server folder (`antifake.dat`) moves into `nickreg` at the first start - see
    [The database](#the-database).
-
-When you update, `antifake.pas` and the library come from the same release: replace both
-together, and delete `antifake.psb` if there is one - that is the compiled script of the old
-version, and the server may run it instead of compiling the new `antifake.pas`. On Linux
-`build.sh` puts the new library in under another name and renames it over the old one: a
-running server keeps the library it loaded and takes the new one at its next start or
-`/recompile`.
 
 The settings are in `settings.ini` next to the script. Every value has a built-in default, so a
 missing file or a missing line changes nothing. `Example-configs/` holds complete `settings.ini`
@@ -406,6 +423,11 @@ time over the next ticks instead of all at once. Nothing is said for a local add
 that is not located within `LocateTimeoutSeconds` (30), or for the players who were on the
 server already when the database had been read.
 
+Admins read a little more in the same line: `Nick joined from Poland (ISO: PL) (VPN)`. The marks are
+`VPN` (a VPN or a proxy), `server room` (an address of a hosting company) and, with a
+[Steam key](#steam), `banned on Steam 12 days ago` for a VAC or a game ban of the last year. Nobody
+else sees them. They inform and accuse nobody: the services that tell a VPN are wrong now and then.
+
 ---
 
 ## Steam
@@ -651,15 +673,24 @@ on each server until their next start.
   is kept beside the file (`antifake.shared`), so a restart without the database loses nothing.
   A server that has not joined yet works from its file alone until a start when the database
   answers. If `antifake.shared` is missing when the database is reached again - deleted, or
-  belonging to another copy of the database - a server that has joined before simply takes the
-  database as it is: what changed here without it is not merged in, and is gone.
+  belonging to another copy of the database - a server that has joined before takes the
+  database as it is: what changed here without it is not merged in. The file it had stays beside
+  the new one as `antifake.dat.replaced-<date>`, with its journal, and the console says so.
+- **A copy of the database put back:** the running servers notice it, stop exchanging and tell the
+  admins. Start them again one after another, first the one that ran longest after the copy was
+  made: the accounts made after the copy go back into the database from the files of the servers,
+  under their old numbers. What older accounts gained after the copy stays as it is in the copy.
+- **Two running servers with one `MysqlServerId`** would not see each other's changes. The one that
+  started first notices the other, stops exchanging and tells the admins: give each server a number
+  of its own and start both again.
 - **The file** stays a cache: every start with the database writes it again. A file that cannot
   be read is put aside (never deleted) and written again from the database.
 - `SharedSearch`, `SharedLinks` and `/storage mirror` belong to `mirror`: with `mysql` every
   account of every server is here already. `/storage` shows the exchanges and the last problem.
 - **Tables:** `af_db_profiles` (`id`, `name`, `steam`, `computer`, `address`, `last_played` and
   `time_played` for a website; the whole account in `data`), `af_db_verdicts`, `af_db_geo` and
-  `af_db_meta` (since 2.2.0 also with `format` and `retired_<id>`); for a website
+  `af_db_meta` (since 2.2.0 also with `format` and `retired_<id>`, since 2.6.0 with `run_<id>`, the
+  number of the run of each server); for a website
   `af_web_servers`, `af_web_requests` and `af_web_shared` ([A website](#a-website)).
 - `source_dll/tests/afshared.pas` runs two servers in one process against a database of your
   own, a restart without the database and a file that cannot be read included;
@@ -759,7 +790,8 @@ COMMIT;
      the start sets the old file aside there, the data included. It goes with the next full write
      (`/storage save` brings that one forward).
    - `nickreg/antifake.dat.replaced-*` and `antifake.dat.unreadable-*`, each with its `.jrn`:
-     files set aside by a restore or because they could not be read. Nothing deletes them.
+     files set aside by a restore, because they could not be read, or because the shared database
+     took their place. Nothing deletes them.
    - `logs/antifake/`, all of it: names with the number of the account, accounts tied to it, and
      the commands of the admins with the names and addresses they typed.
    - `logs/consolelog-*.txt`, the logs of the Soldat server itself: what AntiFake says in the
@@ -1130,6 +1162,26 @@ closest match (`/multi`) that would not fit is shortened with `...` instead. A l
 still be wider - a long place, provider or host name - is cut at 98 characters and ends in
 `..`. One answer is `MaxQueuedLines` (200) lines at most; a longer one ends with a line that
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
+
+---
+
+## Changes in 2.6.0
+
+Upgrading from 2.5.0: `python3 install.py <server folder>`, or replace `antifake.pas` and the
+library together. `settings.ini` stays as it is, there is no new key. The database file, the
+journal, the record of an account and the shared database keep their layout: servers of 2.4.0 to
+2.6.0 work on one database.
+
+- **An installer.** `install.py` installs AntiFake on a server and upgrades it there, with a copy of
+  what it replaces ([Installation](#installation)). ZitroStats is not needed.
+- **Admins see a VPN at the join**, in the line that names the country: `(VPN)`, `(server room)`,
+  or a ban on Steam of the last year. Players see the country alone, as before.
+- **A copy of the shared database put back** no longer costs accounts: those made after the copy
+  come back from the files of the servers under their old numbers, and no new player gets the
+  number, and with it the account, of somebody else.
+- **Two servers with one `MysqlServerId`** are noticed: the exchange stops and the admins are told.
+- **A server that takes the shared database in place of its own file** keeps that file under a name
+  of its own.
 
 ---
 

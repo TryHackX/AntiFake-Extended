@@ -38,6 +38,7 @@ type
     tpBasePri, tpDeltaPri: LongInt;
     dwFlags: DWORD;
   end;
+  TJoinMark = function(IP: PChar; Index: LongInt): PChar; cdecl;
   TGeoText = function(IP: PChar): PChar; cdecl;
   TGeoCheck = procedure(IP: PChar); cdecl;
   TPathProc = procedure(Path: PChar); cdecl;
@@ -187,6 +188,7 @@ var
   Lib: TLibHandle;
   ZLib: TLibHandle;
   JoinString, GeoString: TGeoText;
+  JoinMark: TJoinMark;
   CheckGeo: TGeoCheck;
   StartSave, StartLoad: TPathProc;
   SaveDone, SaveFailed, SaveBusy, LoadDone, LoadFailed, LoadBusy, SaveAfterLoad: TFlag;
@@ -649,6 +651,8 @@ begin
   GeoString := TGeoText(GetProcedureAddress(Lib, 'Get_Geo_String'));
   CheckGeo := TGeoCheck(GetProcedureAddress(Lib, 'Check_And_Update_Geo'));
   Check('geo exports found', Assigned(JoinString) and Assigned(GeoString) and Assigned(CheckGeo));
+  JoinMark := TJoinMark(GetProcedureAddress(Lib, 'Get_Join_Mark'));
+  Check('nothing is marked at a join nobody knows anything about', Assigned(JoinMark) and (StrPas(JoinMark(PChar('10.0.0.1'), -1)) = ''));
   { the time a load takes, for the line the admins get after a /recompile }
   LoadMillis := TCount(GetProcedureAddress(Lib, 'Get_Load_Millis'));
   Check('Get_Load_Millis is exported and says -1 before anything was read',
@@ -1568,7 +1572,7 @@ begin
       end;
     Check('every line of the help of a player fits 100 letters', Ok);
     Check('the help ends with the version and its author',
-      (Lines.Count > 0) and (Pos('AntiFake Extended 2.5.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
+      (Lines.Count > 0) and (Pos('AntiFake Extended 2.6.0 by TryHackX', Lines[Lines.Count - 1]) > 0));
   finally Lines.Free; end;
   Check('a player is shown the pages once, with !',
     (Occurs('!af_next', Said) = 1) and (Pos('/af_next', Said) = 0));

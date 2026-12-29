@@ -1,7 +1,7 @@
 unit Antifake;
 
 { =========================================================================================
-  AntiFake Extended System Advanced 2.5.0 - the script side.
+  AntiFake Extended System Advanced 2.6.0 - the script side.
 
   Everything that thinks is in antifake_dll: the profiles, the searching, the visits, the
   Steam lookups, the multi-account score, the storage and every table that is drawn.
@@ -54,6 +54,9 @@ external {$IFDEF WIN32} 'Add_Time_Sample@scripts/AntiFake-Extended/antifake_dll.
 
 procedure DLL_Check_And_Update_Geo(IP: PChar);
 external {$IFDEF WIN32} 'Check_And_Update_Geo@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Check_And_Update_Geo@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
+function DLL_Get_Join_Mark(IP: PChar; Index: Integer): PChar;
+external {$IFDEF WIN32} 'Get_Join_Mark@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Get_Join_Mark@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
 function DLL_Get_Geo_Join_String(IP: PChar): PChar;
 external {$IFDEF WIN32} 'Get_Geo_Join_String@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Get_Geo_Join_String@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
@@ -169,7 +172,7 @@ external {$IFDEF WIN32} 'Get_Settings_Gen@scripts/AntiFake-Extended/antifake_dll
 implementation
 
 const
-  AF_VERSION = '2.5.0';
+  AF_VERSION = '2.6.0';
   INI_FILE = 'scripts/AntiFake-Extended/settings.ini';
   DB_FILE_CONST = 'nickreg/antifake.dat';
   CMD_PREFIX = '/';
@@ -290,6 +293,25 @@ begin
   if Slot = CONSOLE_SLOT then Result := True
   else if (Slot >= 1) and (Slot <= 32) then
     if Players[Slot].Active then Result := Players[Slot].IsAdmin;
+end;
+
+{ "somebody joined from ...": the country for everybody, and for the admins what is known beside it (a VPN, a server room, a
+  fresh ban on Steam) }
+procedure SayJoined(Slot: Integer; Place, Mark: string);
+var
+  k: Integer;
+  Line: string;
+begin
+  Line := Players[Slot].Name + ' joined from ' + Place;
+  if Mark = '' then
+  begin
+    Players.WriteConsole(Line, COLOR_GOOD);
+    Exit;
+  end;
+  for k := 1 to 32 do
+    if Players[k].Active then
+      if Players[k].IsAdmin then Players[k].WriteConsole(Line + ' (' + Mark + ')', COLOR_GOOD)
+      else Players[k].WriteConsole(Line, COLOR_GOOD);
 end;
 
 { a line for the server console, kept in logs/antifake/antifake.log as well }
@@ -888,7 +910,7 @@ procedure Timers(Ticks: Integer);
 var
   i, j, k, n, Left, NoteColor: Integer;
   ElapsedSave: Double;
-  GeoStr, OutLine, Note: string;
+  GeoStr, MarkStr, OutLine, Note: string;
   Busy, RealTick: Boolean;
 begin
   { After a stall Soldat runs the ticks it missed one right after the other. The lines for the
@@ -1155,6 +1177,17 @@ begin
           begin
             Inc(PlayerGeoTimer[i], 1);
             GeoStr := DLL_Get_Geo_Join_String(PChar(Players[i].IP));
+            MarkStr := '';
+            if GeoStr <> 'Locating...' then
+              if GeoStr <> '' then
+                if GeoStr <> 'Unknown' then
+                begin
+                  { the first answer of Steam about a new account is waited for, 5 seconds at most }
+                  MarkStr := DLL_Get_Join_Mark(PChar(Players[i].IP), PlayerProfile[i]);
+                  if MarkStr = 'Locating...' then
+                    if (PlayerGeoTimer[i] < 300) and (PlayerGeoTimer[i] < LOCATE_TIMEOUT * 60) then GeoStr := 'Locating...'
+                    else MarkStr := '';
+                end;
             if GeoStr <> 'Locating...' then
             begin
               { '' is a local address and Unknown one nobody asked for (too many lookups at
@@ -1162,7 +1195,7 @@ begin
               if GeoStr <> '' then
                 if GeoStr <> 'Unknown' then
                 begin
-                  Players.WriteConsole(Players[i].Name + ' joined from ' + GeoStr, COLOR_GOOD);
+                  SayJoined(i, GeoStr, MarkStr);
                   n := 1;
                 end;
               PlayerPendingGeo[i] := False;

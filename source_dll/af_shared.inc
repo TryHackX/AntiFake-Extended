@@ -128,6 +128,12 @@ var
   { set when the newest change of the database is older than what this run has read (a
     restored copy): the exchange stays paused until the next start, which reads it whole }
   SharedSeqBack: string = '';
+  { the other reason of a pause: another running server has the number of this one }
+  SharedTwin: Boolean = False;
+  { this run has a number of its own in af_db_meta (run_<MysqlServerId>); SharedRunSaid: it is there. Both belong to the
+    exchange thread, and to the start before it runs }
+  SharedRunNo: Int64 = 0;
+  SharedRunSaid: Boolean = False;
   SharedRounds: Int64 = 0;
   SharedWritten: Int64 = 0;
   SharedRead: Int64 = 0;
@@ -264,13 +270,42 @@ begin
   finally R.Free; end;
 end;
 
+{ The number of a new account stays above every row there is or a server knows of: a number given twice would give a new
+  player the account of somebody else. Inside a transaction that has locked seq, as every write does: in another order this
+  and a server that sends right now could wait for each other. }
+procedure SharedNextAbove(C: TMyConnection; Top: Int64);
+begin
+  if Top > 0 then
+    C.Exec('UPDATE af_db_meta SET value = GREATEST(value, ' + MyInt(Top + 1) + ') WHERE name = ''next_profile''');
+end;
+
 procedure SharedPrepare(C: TMyConnection);
+var
+  R: TMyResult;
+  Top: Int64;
 begin
   MyPrepareTable(C, 'af_db_profiles', AFS_PROFILE_COLS, AFS_PROFILE_KEYS);
   MyPrepareTable(C, 'af_db_verdicts', AFS_VERDICT_COLS, AFS_VERDICT_KEYS);
   MyPrepareTable(C, 'af_db_geo', AFS_GEO_COLS, AFS_GEO_KEYS);
   MyPrepareTable(C, 'af_db_meta', AFS_META_COLS, AFS_META_KEYS);
   C.Exec('INSERT IGNORE INTO af_db_meta (name, value) VALUES (''seq'', 0), (''next_profile'', 1)');
+  Top := 0;
+  R := C.Query('SELECT COALESCE(MAX(id), 0) FROM af_db_profiles');
+  try
+    if R.RowCount > 0 then Top := R.Int(0, 0);
+  finally R.Free; end;
+  if Top >= SharedMeta(C, 'next_profile', False) then
+  begin
+    C.Exec('START TRANSACTION');
+    try
+      SharedMeta(C, 'seq', True);
+      SharedNextAbove(C, Top);
+      C.Exec('COMMIT');
+    except
+      try C.Exec('ROLLBACK'); except end;
+      raise;
+    end;
+  end;
   { the layout of the accounts in af_db_profiles.data, for a website (a server before 2.2.0 never
     reads this row) }
   try
@@ -751,18 +786,20 @@ end;
   as well) - until every server is started again: a start sends what waits and then reads the
   database whole. The admins in the game hear it through Admin_Warning. Raises, so the exchange
   stops where it is. }
-procedure SharedSeqWentBack(DbSeq, Cursor: Int64);
+procedure SharedPause(Text: string; Twin: Boolean);
 var
-  Text: string;
   First: Boolean;
 begin
-  Text := Format('the database went back (its newest change is number %d, this server has read up to %d - ' +
-    'a restored copy?): the exchange is paused and the changes wait here; start every server again, ' +
-    'which reads the database whole', [DbSeq, Cursor]);
   EnterCriticalSection(SharedCS);
   try
     First := SharedSeqBack = '';
-    if First then SharedSeqBack := Text else Text := SharedSeqBack;
+    if First then
+    begin
+      SharedSeqBack := Text;
+      SharedTwin := Twin;
+    end
+    else
+      Text := SharedSeqBack;
   finally LeaveCriticalSection(SharedCS); end;
   if First then
   begin
@@ -770,6 +807,35 @@ begin
     Notice(MAX_SLOTS, Settings.ColWarn, 'Shared database: ' + Text + '.');
   end;
   raise Exception.Create(Text);
+end;
+
+procedure SharedSeqWentBack(DbSeq, Cursor: Int64);
+begin
+  SharedPause(Format('the database went back (its newest change is number %d, this server has read up to %d - ' +
+    'a restored copy?): the exchange is paused and the changes wait here; start every server again, ' +
+    'which reads the database whole', [DbSeq, Cursor]), False);
+end;
+
+{ Two running servers with one MysqlServerId never see what the other one writes (a server passes over its own rows), and a
+  website takes them for one. Every run writes a number of its own; a server that finds another one there stops exchanging. }
+function SharedRunName: string;
+begin
+  Result := 'run_' + IntToStr(Settings.MysqlServerId);
+end;
+
+procedure SharedRunSay(C: TMyConnection);
+begin
+  C.Exec('INSERT INTO af_db_meta (name, value) VALUES (' + MyStr(SharedRunName) + ', ' + MyInt(SharedRunNo) +
+    ') ON DUPLICATE KEY UPDATE value = VALUES(value)');
+  SharedRunSaid := True;
+end;
+
+procedure SharedRunCheck(InDb: Int64);
+begin
+  if InDb < 0 then SharedRunSaid := False      { the row is gone: written again by the next exchange }
+  else if SharedRunSaid and (InDb <> SharedRunNo) then
+    SharedPause(Format('another running server uses MysqlServerId = %d too: the exchange is paused and the changes wait ' +
+      'here; give every server its own number and start both again', [Settings.MysqlServerId]), True);
 end;
 
 { One exchange: what changed here goes in, and - with Pull - what the other servers wrote since
@@ -787,7 +853,7 @@ var
   B: TMyBatch;
   PC, PB, PR: TProfileData;
   i, k, n, Target, Lo, Hi, LaterN, LastId, ReadCount: Integer;
-  Seq, Version, Top, Since, LastSeq, Cursor: Int64;
+  Seq, Version, Top, Since, LastSeq, Cursor, Run: Int64;
   Data: AnsiString;
   SeqText, Sid, Where: string;
   GeoGone: array of string;
@@ -825,6 +891,7 @@ begin
     C := NewMysqlConnection;
     C.IOTimeoutMs := 30000;
     ConnectMysql(C);
+    if not SharedRunSaid then SharedRunSay(C);
     if Pushed then
     begin
       C.Exec('START TRANSACTION');
@@ -834,6 +901,11 @@ begin
         { not at the start, whose number of what was read comes from beside the file and which reads
           the database whole right after }
         if (Pull or SharedStopping) and (Seq - 1 < Cursor) then SharedSeqWentBack(Seq - 1, Cursor);
+        SharedRunCheck(SharedMeta(C, SharedRunName, False));
+        { an account that has a number keeps it, also when its row is gone (a restored copy): no new one gets it }
+        Top := 0;
+        for i := 0 to High(Items) do Top := Max(Top, Int64(Items[i].Global));
+        SharedNextAbove(C, Top);
         SeqText := MyInt(Seq);
         SetLength(Answers, Length(Items));
         n := 0;
@@ -989,8 +1061,15 @@ begin
         Since := SharedPullSeq;
       finally LeaveCriticalSection(SharedCS); end;
       SharedOneView(C);
-      Top := SharedMeta(C, 'seq', False);
+      Top := -1;
+      Run := -1;
+      R := C.Query('SELECT name, value FROM af_db_meta WHERE name IN (''seq'', ' + MyStr(SharedRunName) + ')');
+      try
+        for k := 0 to R.RowCount - 1 do
+          if R.Str(k, 0) = 'seq' then Top := R.Int(k, 1) else Run := R.Int(k, 1);
+      finally R.Free; end;
       if Top < Since then SharedSeqWentBack(Top, Since);
+      SharedRunCheck(Run);
       if Top > Since then
       begin
         LastSeq := Since;
