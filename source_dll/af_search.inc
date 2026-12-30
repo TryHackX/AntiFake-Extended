@@ -52,7 +52,7 @@ var
   MultiRanks: array of Integer;
   MultiRank: Integer;
   MultiRow: TSearchResultItem;
-  Subject: Integer;
+  Subject, Compared: Integer;
   SubjectName: string;
   SubjectHead: TBinaryProfile;
   ForeignRows: TForeignRows;
@@ -129,6 +129,7 @@ begin
   NowT := StartTime;
   TempCount := 0;
   TempNameCount := 0;
+  Compared := 0;
   FromT := 0;
   ToT := 0;
   TopLoc := '';
@@ -273,6 +274,7 @@ begin
                 finally UnlockProfiles; end;
                 Inc(j);
                 if CheckStr = '' then Continue;
+                Inc(Compared);
 
                 for c := 0 to MaxIdx do begin
                   if (c = FTask.TargetIndex) or Terminated then Continue;
@@ -1394,6 +1396,7 @@ begin
         Contexts[FTask.PlayerID].Result.SortMethod := FTask.SortMethod;
         Contexts[FTask.PlayerID].Result.Success := True;
         Contexts[FTask.PlayerID].Result.ResultCount := TempCount;
+        Contexts[FTask.PlayerID].Result.Compared := Compared;
         Contexts[FTask.PlayerID].Result.ExecutionTime := (Now - StartTime) * 86400;
         SetLength(Contexts[FTask.PlayerID].Result.Results, TempCount);
         for i := 0 to TempCount - 1 do Contexts[FTask.PlayerID].Result.Results[i] := TempResults[i];

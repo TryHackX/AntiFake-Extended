@@ -11,7 +11,8 @@
   and the pauses, a worker answers, and the table of a search is drawn when it is done.
 
   webcmd-<id>.txt, a line each: 1; admin or player; the time; the account in ZitroStats (0 = none); the key the
-  website knows the person by; the name for the log; the command as it was typed (UTF-8).
+  website knows the person by; the name for the log; the command as it was typed (UTF-8); the page of its list
+  (empty = the first).
   --------------------------------------------------------------------------------------- }
 
 const
@@ -28,6 +29,7 @@ type
     Viewer: Integer;      { their account in ZitroStats }
     Id: string;           { the request that is being answered, '' = none }
     Cmd: string;
+    Before: string;       { what was said before its search, as the answer holds it }
     Started, Used: QWord;
   end;
 
@@ -96,7 +98,8 @@ end;
 
 { What a website may offer, by the settings: a player's commands (q: the answer is for the one who asks) and with
   WebCommands = 2 those of the admins (a), a row for each command: its names as they are typed, its use, what it
-  answers. The removal of an account asks for its code in the game or in the console (x). }
+  answers, and the set of words its [sort] takes (s). The removal of an account asks for its code in the game or in
+  the console (x). sets: these words and those of a [range]; paging: a request may name a page. }
 function WebCommandList: string;
 var
   k, n: Integer;
@@ -108,7 +111,16 @@ var
   begin
     if Result <> '' then Result := Result + ',';
     Result := Result + '{"n":[' + Names + '],"u":' + AfJsonStr(Trim(TypedName(First) + ' ' + RowArgs)) + ',"w":' +
-      AfJsonStr(RowWhat) + ',"t":"' + Topic + '","k":"' + Kind + '"}';
+      AfJsonStr(RowWhat) + ',"t":"' + Topic + '","k":"' + Kind + '"';
+    if Pos(SORT_ARG, RowArgs) > 0 then
+      Result := Result + ',"s":"' + BoolToStr(First = 'listprofiles', 'accounts', 'sort') + '"';
+    Result := Result + '}';
+  end;
+
+  { "id, count, time" as ["id","count","time"] }
+  function WordSet(const Words: string): string;
+  begin
+    Result := '["' + StringReplace(Words, ', ', '","', [rfReplaceAll]) + '"]';
   end;
 
   procedure Add(const Name: string);
@@ -134,6 +146,8 @@ begin
         Add(TypedName(W[n]));
         if Copy(TypedName(W[n]), 1, 3) = 'af_' then Add(StringReplace(TypedName(W[n]), '_', '', []));
       end;
+      { "/af help" (ExpandAf) }
+      if First = 'help' then Add('af');
       if (First = 'next') or (First = 'prev') or (First = 'page') then Topic := 'page' else Topic := 'antifake';
       Mine := ScopeOfCommand(First) > Ord(NeedsFullScope(First));
       Args := COMMAND_HELP[k].Args;
@@ -150,7 +164,8 @@ begin
     end;
   finally W.Free; end;
   Result := '{"v":1,"script":"af","level":' + IntToStr(Settings.WebCommands) + ',"version":"' + AF_VERSION +
-    '","commands":[' + Result + ']}';
+    '","paging":true,"sets":{"range":' + WordSet('today, yesterday, 7d, 30d, all') + ',"sort":' + WordSet(SORT_WORDS) +
+    ',"accounts":' + WordSet(LIST_SORT_WORDS) + '},"commands":[' + Result + ']}';
 end;
 
 { A small file for the worker beside the server: written whole under another name first, and readable by the user of
@@ -178,11 +193,30 @@ end;
 
 { ---------------- the answers ---------------- }
 
+{ The lines of a slot as the answer holds them. Early: those said before a search, without the one that tells what is
+  being looked for ("...": it is the head of the table as well). }
+function WebLines(Slot: Integer; Early: Boolean): string;
+var
+  k: Integer;
+begin
+  Result := '';
+  EnterCriticalSection(OutCS);
+  try
+    for k := 0 to Outp[Slot].Lines.Count - 1 do
+    begin
+      if Early and (Copy(Outp[Slot].Lines[k], Length(Outp[Slot].Lines[k]) - 2, 3) = '...') then Continue;
+      if Result <> '' then Result := Result + ',';
+      Result := Result + '["' + LowerCase(IntToHex(PtrInt(Outp[Slot].Lines.Objects[k]) and $FFFFFF, 6)) + '",' +
+        AfJsonStr(Outp[Slot].Lines[k]) + ']';
+    end;
+  finally LeaveCriticalSection(OutCS); end;
+end;
+
 { State: ok with the lines of the slot, or what kept the command from running: off, admin, panel, unknown, timeout }
 procedure WebAnswer(const Folder, Id, State, Cmd: string; Slot: Integer);
 var
   S: string;
-  k, Page, Pages: Integer;
+  Page, Pages: Integer;
   Cut: Boolean;
 begin
   S := '';
@@ -194,13 +228,10 @@ begin
     EnterCriticalSection(OutCS);
     try
       Cut := Outp[Slot].Cut;
-      for k := 0 to Outp[Slot].Lines.Count - 1 do
-      begin
-        if k > 0 then S := S + ',';
-        S := S + '["' + LowerCase(IntToHex(PtrInt(Outp[Slot].Lines.Objects[k]) and $FFFFFF, 6)) + '",' +
-          AfJsonStr(Outp[Slot].Lines[k]) + ']';
-      end;
     finally LeaveCriticalSection(OutCS); end;
+    S := WebLines(Slot, False);
+    if (S <> '') and (WebAskers[Slot].Before <> '') then S := ',' + S;
+    S := WebAskers[Slot].Before + S;
     OutClear(Slot);
     if ViewPages[Slot] > 0 then
     begin
@@ -228,6 +259,7 @@ begin
     end;
     if Is_Task_Complete(Slot) then
     begin
+      WebAskers[Slot].Before := WebLines(Slot, True);
       Render_Result(Slot);
       Exit;
     end;
@@ -301,6 +333,11 @@ begin
     if Copy(Cmd, 1, 1) = '/' then Delete(Cmd, 1, 1);
     Bare := Cmd;
     if Copy(Bare, 1, 1) = '!' then Delete(Bare, 1, 1);
+    if Bare = 'af' then
+    begin
+      ExpandAf(Bare, Params);
+      Cmd := BoolToStr(Copy(Cmd, 1, 1) = '!', '!', '') + Bare;
+    end;
     State := '';
     if Settings.WebCommands < 1 then State := 'off'
     else if Admin and (Settings.WebCommands < 2) then State := 'admin'
@@ -318,9 +355,12 @@ begin
     WebAskers[Slot].Name := Copy(Trim(Utf8ToCodepage(L[5], Settings.MysqlCodepage)), 1, 40);
     WebAskers[Slot].Viewer := StrToIntDef(L[3], 0);
     WebAskers[Slot].Cmd := Bare;
+    WebAskers[Slot].Before := '';
     WebAskers[Slot].Started := GetTickCount64;
     WebAskers[Slot].Used := WebAskers[Slot].Started;
     ViewPages[Slot] := 0;
+    OpenPage[Slot] := 0;
+    if L.Count > 7 then OpenPage[Slot] := Max(0, StrToIntDef(Trim(L[7]), 0));
     Line := LowerCase(Params);
     if Admin and ((Bare = 'storage') or (Bare = 'afstorage')) and ((Line = 'save') or (Line = 'now')) then
     begin

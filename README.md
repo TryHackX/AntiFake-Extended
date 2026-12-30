@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.7.0
+# AntiFake Extended System Advanced 2.8.0
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -25,15 +25,17 @@ and does not get in its way.
 12. [Every setting](#every-setting)
 13. [Building from source](#building-from-source)
 14. [Troubleshooting](#troubleshooting)
-15. [Changes in 2.7.0](#changes-in-270)
-16. [Changes in 2.6.0](#changes-in-260)
-17. [Changes in 2.5.0](#changes-in-250)
-18. [Changes in 2.4.0](#changes-in-240)
-19. [Changes in 2.3.0](#changes-in-230)
-20. [Changes in 2.2.1](#changes-in-221)
-21. [Changes in 2.2.0](#changes-in-220)
-22. [Changes in 2.1.1](#changes-in-211)
-23. [Changes in 2.1](#changes-in-21)
+15. [Changes in 2.8.0](#changes-in-280)
+16. [Changes in 2.7.1](#changes-in-271)
+17. [Changes in 2.7.0](#changes-in-270)
+18. [Changes in 2.6.0](#changes-in-260)
+19. [Changes in 2.5.0](#changes-in-250)
+20. [Changes in 2.4.0](#changes-in-240)
+21. [Changes in 2.3.0](#changes-in-230)
+22. [Changes in 2.2.1](#changes-in-221)
+23. [Changes in 2.2.0](#changes-in-220)
+24. [Changes in 2.1.1](#changes-in-211)
+25. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -88,8 +90,18 @@ python3 install.py /srv/soldat/ctf
 is there already, upgrades it: it replaces the script and the library together, removes the
 compiled script of the old version (`antifake.psb`), and leaves `settings.ini` and the database as
 they are. What it replaced goes to `antifake-program/` in the server folder; copied back over the
-new files it is the way back. `--settings privacy-strict` starts a new installation with one of the
-files of `Example-configs/`.
+new files it is the way back.
+
+`--settings privacy-strict` starts a new installation with one of the files of `Example-configs/`,
+`--settings /root/antifake.ini` with a file of yours, the `settings.ini` of another server for
+example. `--set Section.Key=Value` gives one value and can be repeated. The installer asks nothing,
+so a script can run it:
+
+```
+python3 install.py /srv/soldat/ctf --settings /root/antifake.ini --set MySQL.MysqlServerId=2
+```
+
+Keep passwords in the file: the list of processes shows what stands in the command.
 
 **By hand:** copy the `AntiFake-Extended` folder into `scripts/` (**the folder name must not contain
 a space**: ScriptCore refuses to load a library from a path with one). For an upgrade replace
@@ -146,10 +158,20 @@ do more than that, so a slip of the pen never deletes anything:
 (`/af_help visitsp`), within the same reach. The
 commands ZitroStats has as well carry the prefix `af_`: `af_search`, `af_status`, `af_help` and
 the pages of a list, `af_next`, `af_prev` and `af_page n`; the same names without the underscore
-work too (`/afsearch`, `!afnext`).
+work too (`/afsearch`, `!afnext`), and so does `/af` with a space: `/af help`, `/af search Kowal`,
+`/af visits 7d`. `/af` alone is the help.
 
 Admins type `/`; everybody else types `!` in the chat. An answer that names another command - the
 next page of a list, a usage line - names it the way that works for the one who asked.
+
+**Rights by SteamID.** People who are no admins of the server can have commands of the admins:
+`[Rights]` in `settings.ini` names them by their SteamID, as moderators or as admins, with the
+commands each of the two may use. They type them with `/`, as an admin does, and get the same
+answers, with addresses and computers in full; `/antifake` shows what they have. The rights come once
+Steam has confirmed the player, never by a name or a computer, and the log says `(by SteamID)` beside
+the command. With ZitroStats 7.32.0 or later on the same server nothing has to be written there: the
+people of its website's panel (**Community → Moderators and admins**) and of its own `settings.ini`
+count here too. `/storage` and `/af_forget` have to be named in a list, `*` does not mean them.
 
 **Naming an account.** `<name>` is a nick or a part of it, `#id` an account number. One letter
 is enough, and the closest name wins: the whole name, then a name that begins with the text, then
@@ -212,7 +234,7 @@ nobody holds or a server without ZitroStats is said so.
 | `/privacy <n\|s\|h\|i> <name\|#id>` | what the account uses now |
 | `/privacyall <n\|s\|h\|i> <name\|#id>` | the whole history |
 | `/checkp <n\|s\|h\|i> <name\|#id>` | this account against all the others |
-| `/checkd <n\|s\|h\|i> <value>` | which accounts have this name, computer or address; a player finds the address of somebody else by its first two numbers only |
+| `/checkd <n\|s\|h\|i> <value>` | which accounts have this name, computer or address; a player finds the address of somebody else by its first two numbers only. With `#id` in place of a Steam account, a computer or an address it compares that account, as `/checkp` |
 | `/listprofiles [sort] [asc\|desc]` | every account, in the order below |
 | `/online`, `/showid` | the players on the server and their accounts |
 | `/steam [name\|#id]` | what Steam says |
@@ -1013,7 +1035,8 @@ over as a file in the folder of the script.
 - **"Your account" is the one used on the website.** ZitroStats names its SteamID or, without one,
   its computer, and AntiFake looks for its own account of it. A Steam account that only shares the
   computer is not taken for theirs.
-- `/af_next`, `/af_prev` and `/af_page` go on in the last list of the same person.
+- `/af_next`, `/af_prev` and `/af_page` go on in the last list of the same person, and since 2.7.1 the
+  window of an answer opens any page of a list at once.
 - `HeavyCooldownSeconds` and `MaxListsPerSecond` hold as in the game; the pause between two commands
   is the one of the website.
 - `/af_forget` and `/storage restore` stay in the game and in the console of the server.
@@ -1064,6 +1087,7 @@ Write all six digits: `FFF` is read as `000FFF`, a dark blue.
 | `[MySQL]` | the engine: the file alone, a copy in MySQL, or one database for every server |
 | `[Retention]` | how long the data is kept |
 | `[Website]` | a website beside the shared database: what a server publishes, and whether it takes changes and decisions |
+| `[Rights]` | commands of the admins for moderators and admins named by their SteamID |
 
 ---
 
@@ -1191,6 +1215,42 @@ closest match (`/multi`) that would not fit is shortened with `...` instead. A l
 still be wider - a long place, provider or host name - is cut at 98 characters and ends in
 `..`. One answer is `MaxQueuedLines` (200) lines at most; a longer one ends with a line that
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
+
+---
+
+## Changes in 2.8.0
+
+Upgrading from 2.7.1: `python3 install.py <server folder>`, or replace `antifake.pas` and the
+library together. `settings.ini` stays as it is; the new section `[Rights]` is empty without lines of
+its own. The database file, the journal and the shared database keep their layout.
+
+- **Commands of the admins by SteamID.** `[Rights]` names moderators and admins who are no admins of
+  the server, and what each of the two may use ([Commands](#commands)). Only a SteamID Steam has
+  confirmed counts.
+- **With ZitroStats 7.32.0 or later** the people and the commands chosen in the panel of its website
+  hold for AntiFake too, a minute after a change.
+- **The help shows what the person may use**, not every command of the admins.
+- **A script can install it the way you want:** `install.py --settings` also takes a file, the
+  `settings.ini` of another server for example, and `--set` single values
+  ([Installation](#installation)).
+
+---
+
+## Changes in 2.7.1
+
+Upgrading from 2.7.0: `python3 install.py <server folder>`, or replace `antifake.pas` and the
+library together. `settings.ini` stays as it is.
+
+- **The head of a table says what it shows** - `Accounts that share an address with #12 Kowal
+  (page 1/3)` instead of `AntiFake results` - on every page of it.
+- **`/checkp` and `/checkd` that find nobody say what was compared**: how many addresses,
+  computers, Steam accounts or names of which account, that nobody else has them, and what to ask
+  next. `/checkd h #12` compares account 12, as `/checkp` does.
+- **`/af help`, `/af search Kowal`, `/af visits 7d`** work like `/af_help`, `/af_search` and
+  `/visits`.
+- **On the website** (ZitroStats 7.31.0 and later) any page of a list opens at once, the words a
+  command takes are offered while it is typed, and what was said before a search ("#12 is account
+  12, the player named #12 is ...") stands in the answer too.
 
 ---
 

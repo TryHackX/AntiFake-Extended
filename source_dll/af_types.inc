@@ -82,7 +82,7 @@ const
 
   VISITS_MAGIC = $53545356;   { "VSTS": the visit section at the end of the database }
   DEF_ACTIVE_DAYS = 30;
-  AF_VERSION = '2.7.0';
+  AF_VERSION = '2.8.0';
   { where the data lives (Engine in settings.ini) }
   ENGINE_BIN = 0;      { local: the file alone }
   ENGINE_MIRROR = 1;   { the file, with a copy of it in the database for a website, read back at
@@ -351,6 +351,10 @@ type
       website may change settings.ini and write the decisions of the admins (af_web_requests), and
       whose commands its chat may run (af_webcmd.inc: 0 nobody's, 1 the players', 2 also the
       admins'). Read only at start; never changed from the website. }
+    { [Rights]: the SteamIDs of people who may use commands of the admins without being an admin of
+      the server, and which ones (af_rights.inc) }
+    RightsAdmins, RightsModerators: string;
+    RightsAdminWords, RightsModeratorWords: string;
     WebCommands: Integer;
     WebState: Boolean;
     WebSettings: Boolean;
@@ -415,6 +419,7 @@ type
     ActiveName: string;
     TopLocations: string;
     TimePlayed, TimeOnSpectator: Int64;
+    Compared: Integer;      { /checkp: how many values of the account were looked for }
     Foreign: TForeignRows;  { the other servers of the database }
     ForeignNote: string;    { why they could not be read, '' when they could }
   end;
@@ -594,6 +599,9 @@ var
   { whether the last command of a slot came from an admin: a table shows an admin every
     address in full, a player only their own }
   ViewerAdmin: array[0..MAX_SLOTS] of Boolean;
+  { ... and the commands of the admins the one on the slot has by their SteamID (RightsOf); '' = every
+    one, for an admin }
+  ViewerRights: array[0..MAX_SLOTS] of string;
   { the sign of the commands in its answer (SignOf) }
   ViewerSign: array[0..MAX_SLOTS] of Char;
 

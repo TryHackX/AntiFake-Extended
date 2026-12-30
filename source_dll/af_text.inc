@@ -222,6 +222,25 @@ begin
   else Result := FormatDateTime('yyyy-mm-dd hh:nn', DT);
 end;
 
+{ a kind in a sentence: "an address", or "5 addresses" }
+function KindWord(Kind: Integer; Count: Integer = -1): string;
+begin
+  case Kind of
+    KIND_NAME: Result := 'name';
+    KIND_STEAM: Result := 'Steam id';
+    KIND_HWID: Result := 'computer';
+  else Result := 'address';
+  end;
+  if Count < 0 then
+  begin
+    if Kind = KIND_IP then Result := 'an ' + Result else Result := 'a ' + Result;
+    Exit;
+  end;
+  if Count <> 1 then
+    if Kind = KIND_IP then Result := Result + 'es' else Result := Result + 's';
+  Result := IntToStr(Count) + ' ' + Result;
+end;
+
 function KindName(Kind: Integer): string;
 begin
   case Kind of

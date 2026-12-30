@@ -16,8 +16,24 @@ const
   HELP_COLW = 33;
 var
   L: TStringList;
-  P, Own: string;
+  P, Own, Title: string;
   CanName: Boolean;
+
+  { a part of a section of the admins, its title before the first one: somebody with rights by their
+    SteamID sees the commands they have }
+  procedure AdminGrid;
+  var
+    k: Integer;
+  begin
+    if ViewerRights[Slot] <> '' then
+      for k := L.Count - 1 downto 0 do
+        if not RightsHave(ViewerRights[Slot], L[k]) then L.Delete(k);
+    if L.Count = 0 then Exit;
+    if Title <> '' then SaySection(Slot, Title);
+    Title := '';
+    SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_DATA);
+  end;
+
 begin
   P := PrefixFor(Slot);
   Own := SignOf(False, False);
@@ -87,7 +103,7 @@ begin
 
     if IsAdmin then
     begin
-      SaySection(Slot, 'Admin: who is who');
+      Title := 'Admin: who is who';
       L.Add('/af_search t*');
       L.Add('/searchall t*');
       L.Add('/smartsearch t*');
@@ -101,9 +117,9 @@ begin
       L.Add('/online');
       L.Add('/showid');
       L.Add('/steam [p]');
-      SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_DATA);
+      AdminGrid;
 
-      SaySection(Slot, 'Admin: visits and places');
+      Title := 'Admin: visits and places';
       { a column for each command, a row for each way of naming the player }
       L.Add('/visits [p] [range]');
       L.Add('/uniquevisits [p] [range]');
@@ -117,7 +133,7 @@ begin
       L.Add('/visitsi n*');
       L.Add('/uniquevisitsi n*');
       L.Add('/locationsi n*');
-      SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_DATA);
+      AdminGrid;
       L.Add('/visitstats [range]');
       L.Add('/visitsof c* [range]');
       L.Add('/lastvisits [range]');
@@ -126,9 +142,9 @@ begin
       if Settings.GeoEnabled then L.Add('/geosearch t*');
       if Settings.GeoEnabled then L.Add('/locate [p]');
       if Settings.GeoEnabled then L.Add('/locateall');
-      SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_DATA);
+      AdminGrid;
 
-      SaySection(Slot, 'Admin: accounts that look like one person');
+      Title := 'Admin: accounts that look like one person';
       L.Add('/multi [p|sort]');
       L.Add('/multi strong');
       L.Add('/multi top');
@@ -139,9 +155,9 @@ begin
       L.Add('/steamstatus');
       L.Add('/steamstatus freshness');
       L.Add('/visitstats coverage');
-      SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_DATA);
+      AdminGrid;
 
-      SaySection(Slot, 'Admin: the database');
+      Title := 'Admin: the database';
       L.Add('/storage');
       L.Add('/storage save');
       L.Add('/storage backups');
@@ -151,7 +167,7 @@ begin
       { the copy for a website belongs to Engine = mirror, as in /storage }
       if Settings.MysqlEngine = ENGINE_MIRROR then L.Add('/storage mirror');
       L.Add('/af_forget a* [code]');
-      SayGrid(Slot, L, HELP_COLS, HELP_COLW, CLR_DATA);
+      AdminGrid;
     end;
 
     { with the ! of a player, who may not have the / commands at all }
@@ -183,11 +199,10 @@ begin
     { no byname: nothing lists the visits by name }
     if IsAdmin or (Settings.CmdVisits > 0) then
       Say(Slot, CLR_DATA, 'visits also take masked (VPN or hosting only), clean (without), bycountry, byip, sort:<what>');
-    if IsAdmin then
-    begin
+    if IsAdmin and (MayUse(Slot, 'multiset') or MayUse(Slot, 'af_pair')) then
       Say(Slot, CLR_DATA, 'a, b = account numbers   w = same, family, ignore or clear');
+    if IsAdmin and MayUse(Slot, 'storage') then
       Say(Slot, CLR_DATA, 'f = a copy from /storage backups');
-    end;
     Say(Slot, CLR_INFO, Frame('AntiFake Extended ' + AF_VERSION + ' by TryHackX', '=', VIEW_WIDTH));
   finally
     L.Free;

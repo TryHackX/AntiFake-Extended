@@ -518,10 +518,13 @@ begin
   Result := Pos(' ' + Cmd + ' ', List) > 0;
 end;
 
+function RightsHave(const Rights, Typed: string): Boolean; forward;
+
 { may the one on this slot use the command: an answer sends nobody to one that would be refused }
 function MayUse(Slot: Integer; const Cmd: string): Boolean;
 begin
-  Result := ViewerAdmin[Slot] or (ScopeOfCommand(Cmd) > Ord(NeedsFullScope(Cmd)));
+  Result := (ViewerAdmin[Slot] and ((ViewerRights[Slot] = '') or RightsHave(ViewerRights[Slot], Cmd))) or
+    (ScopeOfCommand(Cmd) > Ord(NeedsFullScope(Cmd)));
 end;
 
 { how a command is typed }
@@ -1088,6 +1091,32 @@ begin
     end;
   Stem := C;
   Result := FORM_NONE;
+end;
+
+{ a command, also in one of its forms ("visitsp") }
+function FormKnown(const C: string): Boolean;
+var
+  Stem: string;
+begin
+  FormOf(C, Stem);
+  Result := IsKnownCommand(Stem);
+end;
+
+{ "/af help" is /af_help, "/af search Kowal" /af_search Kowal and "/af visits 7d" /visits 7d. "/af" alone is the help,
+  and with a word that is no command the help says so. }
+procedure ExpandAf(var C, P: string);
+var
+  W, Stem: string;
+begin
+  W := LowerCase(Copy(P, 1, Pos(' ', P + ' ') - 1));
+  C := 'af_help';
+  if W = '' then Exit;
+  Stem := W;
+  if Stem[1] in ['/', '!'] then Delete(Stem, 1, 1);
+  if FormKnown('af_' + Stem) then C := 'af_' + Stem
+  else if FormKnown(Stem) then C := Stem
+  else Exit;
+  P := Trim(Copy(P, Length(W) + 1, Length(P)));
 end;
 
 { what is typed behind a command that names an account, in one of its forms }

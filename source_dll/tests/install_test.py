@@ -60,6 +60,24 @@ class Install(unittest.TestCase):
         self.assertEqual({p.name for p in kept.iterdir()}, {*PROGRAM, 'antifake.psb', 'settings.example.ini'})
         self.assertIn("'1.0'", (kept / 'antifake.pas').read_text())
 
+    def test_settings_of_another_server(self):
+        theirs = self.root / 'theirs.ini'
+        theirs.write_bytes(b'; mine \xb3\r\n[MySQL]\r\nEngine = local\r\n; ServerId of old\r\nMysqlServerId = 1 ; one\r\n[Commands]\r\nBan=1\r\n')
+        code, said = self.run_it(self.release('1.0'), '--settings', str(theirs), '--set', 'mysql.engine=mysql', '--set', 'MySQL.MysqlServerId=2',
+                                 '--set', 'MySQL.Host=127.0.0.1', '--set', 'Rights.Admins=7656,7657')
+        self.assertEqual(code, 0, said)
+        self.assertIn('theirs.ini)', said)
+        self.assertEqual((self.there / 'settings.ini').read_bytes(), b'; mine \xb3\r\n[MySQL]\r\nengine = mysql\r\n; ServerId of old\r\nMysqlServerId = 2\r\n'
+                         b'Host = 127.0.0.1\r\n[Commands]\r\nBan=1\r\n\r\n[Rights]\r\nAdmins = 7656,7657\r\n')
+        code, said = self.run_it(self.release('1.1'), '--set', 'MySQL.Host=x')
+        self.assertEqual((code, 'without --settings and --set' in said), (1, True), said)
+
+    def test_wrong_settings_change_nothing(self):
+        release = self.release('1.0')
+        for options, words in ((('--settings', 'no-such'), 'neither a file nor one of the examples (privacy-strict)'), (('--set', 'Password'), 'Section.Key=Value, not Password')):
+            code, said = self.run_it(release, *options)
+            self.assertEqual((code, words in said, self.there.exists()), (1, True, False), said)
+
     def test_half_an_upgrade_goes_back(self):
         self.assertEqual(self.run_it(self.release('1.0'))[0], 0)
         # a folder in the place of the library cannot be replaced by a file

@@ -1,7 +1,7 @@
 unit Antifake;
 
 { =========================================================================================
-  AntiFake Extended System Advanced 2.7.0 - the script side.
+  AntiFake Extended System Advanced 2.8.0 - the script side.
 
   Everything that thinks is in antifake_dll: the profiles, the searching, the visits, the
   Steam lookups, the multi-account score, the storage and every table that is drawn.
@@ -130,6 +130,12 @@ external {$IFDEF WIN32} 'Clear_Task_Result@scripts/AntiFake-Extended/antifake_dl
 function DLL_Run_Command(Slot: Integer; Cmd, Params: PChar; IsAdmin: Boolean; Who: PChar): Integer;
 external {$IFDEF WIN32} 'Run_Command@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Run_Command@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
+function DLL_May_Run(Slot: Integer; Cmd: PChar): Boolean;
+external {$IFDEF WIN32} 'May_Run@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'May_Run@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
+procedure DLL_Steam_Confirmed(Slot: Integer; Steam: PChar);
+external {$IFDEF WIN32} 'Steam_Confirmed@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Steam_Confirmed@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
 function DLL_Command_Busy(Slot: Integer): Boolean;
 external {$IFDEF WIN32} 'Command_Busy@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Command_Busy@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
@@ -175,7 +181,7 @@ external {$IFDEF WIN32} 'Get_Settings_Gen@scripts/AntiFake-Extended/antifake_dll
 implementation
 
 const
-  AF_VERSION = '2.7.0';
+  AF_VERSION = '2.8.0';
   INI_FILE = 'scripts/AntiFake-Extended/settings.ini';
   { where the worker of a website leaves the commands typed in its chat }
   WEB_FOLDER = 'scripts/AntiFake-Extended/';
@@ -373,7 +379,7 @@ begin
   Result := Total - n;
 end;
 
-{ /storage save, /storage now, /afstorage save (and the same typed in the chat with !) }
+{ /storage save, /storage now, /afstorage save, /af storage save (and the same typed in the chat with !) }
 function IsStorageSave(Cmd, Params: string): Boolean;
 var
   C, P: string;
@@ -381,8 +387,13 @@ begin
   Result := False;
   C := Cmd;
   if Copy(C, 1, 1) = '!' then C := Copy(C, 2, Length(C));
-  if (C <> 'storage') and (C <> 'afstorage') then Exit;
   P := LowerCase(Trim(Params));
+  if C = 'af' then
+  begin
+    C := Copy(P, 1, Pos(' ', P + ' ') - 1);
+    P := Trim(Copy(P, Length(C) + 1, Length(P)));
+  end;
+  if (C <> 'storage') and (C <> 'afstorage') then Exit;
   Result := (P = 'save') or (P = 'now');
 end;
 
@@ -787,6 +798,14 @@ begin
   if Length(Command) < 2 then Exit;
   if Copy(Command, 1, 1) = CMD_PREFIX then Command := Copy(Command, 2, Length(Command));
   SplitCommand(Command, Cmd, Params);
+  if not USE_ON_COMMAND then
+  begin
+    { PlayerCommands = 0: only who has this command of the admins by their SteamID ([Rights]); an
+      admin of the server comes through OnAdminCommand. Nothing but the word itself is asked with:
+      the rest may be the password of another script }
+    if Player.IsAdmin then Exit;
+    if not DLL_May_Run(Player.ID, PChar(Cmd)) then Exit;
+  end;
   QueueCommand(Player, Cmd, Params);
 end;
 
@@ -808,6 +827,8 @@ end;
 { ---------------- the events of the game ---------------- }
 
 function WhenSteamLoginAuth(ID: Byte; AuthState: Byte): Byte;
+var
+  Confirmed: string;
 begin
   Result := AuthState;
   if (ID < 1) or (ID > 32) then Exit;
@@ -822,6 +843,9 @@ begin
   if not Players[ID].Active then Exit;
   if not Players[ID].Human then Exit;
   if IsDemoRecorder(ID) then Exit;
+  { [Rights] count for a Steam id Steam has confirmed, not for one the game only names }
+  Confirmed := SteamOf(ID);
+  DLL_Steam_Confirmed(ID, PChar(Confirmed));
   { OnJoin may have logged the player in with this Steam id already }
   if PlayerProfile[ID] >= 0 then
     if SteamOf(ID) = PlayerSteam[ID] then Exit;
@@ -862,6 +886,8 @@ end;
 
 { nobody is on the slot (any more): nothing of a player stays for the next one }
 procedure ResetSlot(ID: Integer);
+var
+  Nobody: string;
 begin
   PlayerProfile[ID] := -1;
   PlayerLoginFlags[ID] := 0;
@@ -875,6 +901,8 @@ begin
   PlayerTaskPending[ID] := False;
   PlayerTaskTimer[ID] := 0;
   PlayerSteam[ID] := '';
+  Nobody := '';
+  DLL_Steam_Confirmed(ID, PChar(Nobody));
   PlayerLoginWait[ID] := 0;
   PlayerNoticeFor[ID] := -1;
   PlayerWasHere[ID] := False;
@@ -1375,7 +1403,7 @@ begin
   for i := 1 to 32 do
   begin
     if USE_ON_SPEAK_CMD or PUBLIC_ENABLED then Players[i].OnSpeak := @Event_OnSpeak;
-    if USE_ON_COMMAND then Players[i].OnCommand := @Event_OnCommand;
+    Players[i].OnCommand := @Event_OnCommand;
   end;
 end;
 

@@ -515,8 +515,8 @@ begin
     Txt := O.AsJSON;
     Keys := O.Arrays['keys'];
     Ro := O.Arrays['readonly'];
-    Check(Format('the list of a website has 33 keys (%d), the list it never changes 52 (%d)', [Keys.Count, Ro.Count]),
-      (Keys.Count = 33) and (Ro.Count = 52));
+    Check(Format('the list of a website has 33 keys (%d), the list it never changes 56 (%d)', [Keys.Count, Ro.Count]),
+      (Keys.Count = 33) and (Ro.Count = 56));
     Wrong := 0;
     Why := '';
     for k := 0 to High(EXPECTED) do
@@ -592,7 +592,7 @@ begin
         end;
       if Why <> '' then Note(Why);
       Check(Format('completeness: each of the %d keys of the parser is on exactly one of the two lists', [Parser.Count]),
-        (Wrong = 0) and (Parser.Count = 85) and (Listed.Count = 85));
+        (Wrong = 0) and (Parser.Count = 89) and (Listed.Count = 89));
     finally
       Parser.Free;
       Listed.Free;

@@ -24,6 +24,46 @@ def version(folder):
     return match[1] if match else 'old'
 
 
+def first_settings(name):
+    """--settings: an example of Example-configs by its name, else a file - the settings.ini of another server, for one"""
+    if name is None:
+        return ROOT / 'settings.ini'
+    if name in EXAMPLES:
+        return ROOT / 'Example-configs' / f'{name}.ini'
+    if not Path(name).is_file():
+        raise ValueError(f'--settings {name}: neither a file nor one of the examples ({", ".join(EXAMPLES)}).')
+    return Path(name)
+
+
+def with_values(data, words):
+    """The bytes of a settings.ini with the values of --set Section.Key=Value: in the line of the key, or at the end of its
+    section. The other lines stay as they are, letters of any code page included."""
+    text = data.decode('utf-8', 'surrogateescape')
+    end_of_line = '\r\n' if '\r\n' in text else '\n'
+    lines = text.splitlines()
+    for word in words:
+        match = re.fullmatch(r'(\w+)\.(\w+)=([^\r\n\0]*)', word)
+        if not match:
+            raise ValueError(f'--set wants Section.Key=Value, not {word.split("=")[0]}.')
+        section, key, new = match[1], match[2], f'{match[2]} = {match[3].strip()}'
+        inside, line_of_key, end = False, None, None
+        for i, line in enumerate(line.strip(' \t\ufeff') for line in lines):
+            if line.startswith('['):
+                inside = line[1:].split(']')[0].strip().casefold() == section.casefold()
+                end = i + 1 if inside else end
+            elif inside and line and line[0] not in ';#':
+                end = i + 1
+                if line.split('=')[0].strip().casefold() == key.casefold():
+                    line_of_key = i
+        if end is None:
+            lines += ['', f'[{section}]', new]
+        elif line_of_key is None:
+            lines.insert(end, new)
+        else:
+            lines[line_of_key] = new
+    return (end_of_line.join(lines) + end_of_line).encode('utf-8', 'surrogateescape')
+
+
 def give(root, paths):
     """Root installs, but the game runs as the owner of the server folder: the files belong to that account."""
     if hasattr(os, 'geteuid') and os.geteuid() == 0:
@@ -32,7 +72,11 @@ def give(root, paths):
             os.chown(path, about.st_uid, about.st_gid)
 
 
-def install(root, target, settings):
+def install(root, target, settings, values):
+    source = first_settings(settings)
+    data = source.read_bytes()
+    if values:
+        data = with_values(data, values)
     made = not target.parent.exists()
     target.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.antifake-', dir=target.parent) as temp:
@@ -41,13 +85,13 @@ def install(root, target, settings):
         for name in PROGRAM:
             shutil.copyfile(ROOT / name, stage / name)
         shutil.copyfile(ROOT / 'settings.ini', stage / TEMPLATE)
-        shutil.copyfile(ROOT / 'Example-configs' / f'{settings}.ini' if settings else ROOT / 'settings.ini', stage / 'settings.ini')
-        # a password of the database and a Steam key may come into it
-        (stage / 'settings.ini').chmod(0o600)
+        # a password of the database and a Steam key may stand in it
+        (stage / 'settings.ini').touch(mode=0o600)
+        (stage / 'settings.ini').write_bytes(data)
         give(root, [*([target.parent] if made else []), stage, *stage.iterdir()])
         stage.rename(target)
     print(f'AntiFake {version(ROOT)} installed in {target}')
-    print(f'Its settings: {target / "settings.ini"}' + (f' (the example {settings})' if settings else ''))
+    print(f'Its settings: {target / "settings.ini"}' + (f' (the example {settings})' if settings in EXAMPLES else f' (from {source})' if settings else ''))
     print('Turn on [NETWORK] Scripting=1 and [ScriptCore3] AllowDlls=1 in server.ini, then start the server.')
 
 
@@ -89,7 +133,10 @@ def upgrade(root, target):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('server', type=Path, help='the folder of the Soldat server, with server.ini in it')
-    cli.add_argument('--settings', choices=EXAMPLES, help='a new installation starts with this example of Example-configs')
+    cli.add_argument('--settings', metavar='NAME|FILE', help='a new installation starts with this example of Example-configs '
+                     f'({", ".join(EXAMPLES)}) or with this file, the settings.ini of another server for example')
+    cli.add_argument('--set', action='append', default=[], metavar='SECTION.KEY=VALUE',
+                     help='one value for the settings.ini of a new installation; may be repeated')
     args = cli.parse_args()
     root = args.server.resolve()
     target = root / 'scripts' / FOLDER
@@ -101,11 +148,11 @@ def main():
     if target.resolve() == ROOT:
         raise ValueError('Extract the release into a folder of its own and run install.py there.')
     if not target.exists():
-        install(root, target, args.settings)
+        install(root, target, args.settings, args.set)
     elif not (target / 'antifake.pas').is_file():
         raise ValueError(f'{target} is there, but without antifake.pas: move that folder away first.')
-    elif args.settings:
-        raise ValueError('AntiFake is installed already and keeps its settings.ini: run the command without --settings.')
+    elif args.settings or args.set:
+        raise ValueError('AntiFake is installed already and keeps its settings.ini: run the command without --settings and --set.')
     else:
         upgrade(root, target)
 

@@ -1,7 +1,7 @@
 library afzitro;
 
-{ The one function of the ZitroStats library AntiFake asks for the commands of the website, for afwebcmd: the accounts it
-  names are made up. run_all.py puts it beside the test as zitrostats_dll.dll (or .so).
+{ The functions of the ZitroStats library AntiFake asks for the commands of the website and for the rights by a SteamID,
+  for afwebcmd: the accounts and the rights are made up. run_all.py puts it beside the test as zitrostats_dll.dll (or .so).
 
   Built from the library folder (source_dll) with FPC 3.2.2:
     fpc -Mobjfpc -Sh -O2 -FUbuild/test -FEbuild/test tests/afzitro.pas }
@@ -29,8 +29,17 @@ begin
   Result := Length(S);
 end;
 
+{ slot 5 has two commands of the admins by their SteamID, slot 6 the one of the database }
+function ZS_API_Staff_May(Slot: LongInt; Cmd: PChar): LongInt; cdecl;
+var
+  C: AnsiString;
+begin
+  C := AnsiString(Cmd);
+  Result := Ord(((Slot = 5) and ((C = 'searchall') or (C = 'multi'))) or ((Slot = 6) and (C = 'storage')));
+end;
+
 exports
-  ZS_API_Account_Copy;
+  ZS_API_Account_Copy, ZS_API_Staff_May;
 
 begin
 end.

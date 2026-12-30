@@ -22,6 +22,13 @@ type
   TLogin = function(Name, Steam, Hwid, IP: PChar; IncLogin: Boolean): LongInt; cdecl;
   TVisitNote = procedure(Index: LongInt; Name, Hwid, IP: PChar; AddSeconds: LongInt); cdecl;
   TPlain = procedure; cdecl;
+  TRunCmd = function(Slot: LongInt; Cmd, Params: PChar; IsAdmin: Boolean; Who: PChar): LongInt; cdecl;
+  TMayRun = function(Slot: LongInt; Cmd: PChar): Boolean; cdecl;
+  TConfirmed = procedure(Slot: LongInt; Steam: PChar); cdecl;
+  TSlotFlag = function(Slot: LongInt): Boolean; cdecl;
+  TSlotCount = function(Slot: LongInt): LongInt; cdecl;
+  TSlotLine = function(Slot, Index: LongInt): PChar; cdecl;
+  TSelect = procedure(Slot: LongInt); cdecl;
 
 const
   { ten accounts more than a page holds, for the pages of a list }
@@ -36,6 +43,13 @@ var
   Login: TLogin;
   VisitNote: TVisitNote;
   Cleanup: TPlain;
+  RunCmd: TRunCmd;
+  MayRun: TMayRun;
+  Confirmed: TConfirmed;
+  SlotBusy, StartedTask, TaskDone: TSlotFlag;
+  OutCount: TSlotCount;
+  OutLine: TSlotLine;
+  RenderRes: TSelect;
   Box: string;
   Failed, Asked, i: Integer;
 
@@ -83,17 +97,20 @@ begin
   WebCommands(PChar(Box));
 end;
 
-{ a request as the worker writes it; its number }
-function Ask(const Who, Text: string; Admin: Boolean = False; Viewer: Integer = 0; Age: Integer = 0): string;
+{ a request as the worker writes it; its number. Page: the page of its list, 0 = none is named }
+function Ask(const Who, Text: string; Admin: Boolean = False; Viewer: Integer = 0; Age: Integer = 0;
+  Page: Integer = 0): string;
 var
-  L: string;
+  L, P: string;
 begin
+  P := '';
+  if Page > 0 then P := IntToStr(Page) + #10;
   Inc(Asked);
   Result := IntToHex(Asked, 32);
   Result := LowerCase(Result);
   if Admin then L := 'admin' else L := 'player';
   WriteText(Box + 'webcmd-' + Result + '.txt', '1'#10 + L + #10 + IntToStr(DateTimeToUnix(LocalTimeToUniversal(Now)) - Age) + #10 +
-    IntToStr(Viewer) + #10 + Who + #10 + 'Tester'#10 + Text + #10);
+    IntToStr(Viewer) + #10 + Who + #10 + 'Tester'#10 + Text + #10 + P);
 end;
 
 { the answer to a request, nil when none comes within Seconds }
@@ -145,6 +162,27 @@ procedure Expect(const What, Text, Part: string);
 begin
   Check(What, Has(Text, Part));
   if not Has(Text, Part) then WriteLn('       ', Copy(StringReplace(Text, #10, ' | ', [rfReplaceAll]), 1, 300));
+end;
+
+{ an answer without how long its search took }
+function Timeless(const Text: string): string;
+var
+  q: Integer;
+begin
+  Result := Text;
+  q := Pos(' rows in ', Result);
+  if q > 0 then Delete(Result, q + 9, Pos(' s', Copy(Result, q + 9, MaxInt)));
+end;
+
+{ two answers are the same; both when they are not }
+procedure Same(const What, A, B: string);
+begin
+  Check(What, Timeless(A) = Timeless(B));
+  if Timeless(A) <> Timeless(B) then
+  begin
+    WriteLn('       ', Copy(StringReplace(A, #10, ' | ', [rfReplaceAll]), 1, 400));
+    WriteLn('       ', Copy(StringReplace(B, #10, ' | ', [rfReplaceAll]), 1, 400));
+  end;
 end;
 
 { the kinds of a command in webcmd.json ("q", "qa", "a", "x"), '' when it is not there; Usage of the last one }
@@ -206,6 +244,13 @@ begin
   Check('a search is an admin''s while PlayerSearch is off', Kinds('af_search', U) = 'a');
   Check('the short form of a name is listed as well', Kinds('afsearch', U) = 'a');
   Check('the removal of an account belongs to the console', Kinds('af_forget', U) = 'x');
+  { 2.7.1: "/af help", the words of a sort and of a time, a page of a list }
+  Check('/af is the help as well', (Kinds('af', U) = 'q') and (U = 'af_help [command]'));
+  U := ReadText(Box + 'webcmd.json');
+  Check('the words of a time and of a sort stand in it', Has(U, '"range":["today","yesterday","7d","30d","all"]') and
+    Has(U, '"sort":["id","count","time","latest","first"]') and Has(U, '"accounts":["id","name",') and
+    Has(U, '"u":"listprofiles [sort] [asc|desc]"') and Has(U, '"s":"accounts"') and Has(U, '"s":"sort"'));
+  Check('a request may name a page', Has(U, '"paging":true'));
   Settings(1, '[PlayerCommands]' + LineEnding + 'PlayerVisits = all' + LineEnding);
   Check('WebCommands = 1: nothing of the admins', (Kinds('visits', U) = 'q') and (U = 'visits [name/#id] [range]') and (Kinds('storage', U) = ''));
 end;
@@ -222,6 +267,9 @@ begin
   Check('a name nobody knows', Copy(Said(Ask('p1', '!nothing')), 1, 7) = 'unknown');
   Check('the removal of an account only in the console', Copy(Said(Ask('boss', '/af_forget #1', True)), 1, 5) = 'panel');
   Check('an old copy of the database only in the console', Copy(Said(Ask('boss', '/storage restore x.dat', True)), 1, 5) = 'panel');
+  Check('the same behind /af', (Copy(Said(Ask('boss', '/af storage restore x.dat', True)), 1, 5) = 'panel') and
+    (Copy(Said(Ask('boss', '/af forget #1', True)), 1, 5) = 'panel') and
+    (Copy(Said(Ask('p1', '!af forget #1')), 1, 5) = 'admin'));
   Check('a player hears that a search is an admin''s', Has(Said(Ask('p1', '/af_search a')), 'admins'));
   Id := 'ffffffffffffffffffffffffffffffff';
   WriteText(Box + 'webcmd-' + Id + '.txt', 'no request');
@@ -254,6 +302,31 @@ begin
   Check('/af_next goes on in the list of the one who asked', (Copy(Second, 1, 6) = 'ok 2/3') and (Second <> First));
   Check('the same person asking as a player has no list', Copy(Said(Ask('boss', '!af_next')), 1, 6) = 'ok 0/0');
 
+  { 2.7.1: any page at once, with what the list shows over it }
+  S := Said(Ask('boss', '/af_search tlum', True, 0, 0, 3));
+  Check('page 3 at once', (Copy(S, 1, 6) = 'ok 3/3') and Has(S, 'Accounts with "tlum" in their name (page 3/3)'));
+  Same('the page before goes on from there', Said(Ask('boss', '/af_prev', True)), Second);
+  Same('a page past the end is the last one', Said(Ask('boss', '/af_search tlum', True, 0, 0, 99)), S);
+  Same('without a page the first one', Said(Ask('boss', '/af search tlum', True)), First);
+  S := Said(Ask('boss', '/af help', True));
+  Check('/af help of an admin tells the commands of the admins', Has(S, '/af_pair') and (S = Said(Ask('boss', '/af_help', True))));
+  S := Said(Ask('p1', '!af help'));
+  Check('that of a player does not', Has(S, 'AntiFake') and not Has(S, 'af_pair'));
+  Expect('/af with a word that is no command', Said(Ask('boss', '/af nothing', True)), 'No AntiFake command nothing');
+  Same('/af with the name of a command', Said(Ask('boss', '/af checkp n Anna', True)), Said(Ask('boss', '/checkp n Anna', True)));
+
+  { a comparison that finds nobody tells what was compared; an account where a value belongs is compared }
+  S := Said(Ask('boss', '/checkp h Anna', True));
+  Expect('/checkp names the account', S, 'Accounts that share a computer with #');
+  Expect('and says how much it compared', Said(Ask('boss', '/checkp n Anna', True)), 'has used 1 name, and no other account has it.');
+  Expect('with the way on', Said(Ask('boss', '/checkp n Anna', True)), '/privacyall n #');
+  First := Copy(S, Pos('#', S), 12);
+  First := Copy(First, 1, Pos(' ', First) - 1);
+  Same('/checkd with an account does the same', Said(Ask('boss', '/checkd h ' + First, True)), S);
+  Expect('/checkd that finds nobody', Said(Ask('boss', '/checkd h nothing', True)), 'No account has it.');
+  Expect('and names /checkp', Said(Ask('boss', '/checkd h nothing', True)), '/checkp h <name/#id>');
+  Expect('what was said before the search is not lost', Said(Ask('boss', '/checkp h "#99"', True)), 'No account found');
+
   Expect('their own account, by the computer', Said(Ask('anna', '!mystatus', False, 11)), 'Anna');
   Expect('a Steam account of their computer is not theirs', Said(Ask('dorota', '!mystatus', False, 14)), 'no account of yours');
   Expect('their own account, by the SteamID', Said(Ask('basia', '!mystatus', False, 12)), 'Basia');
@@ -268,6 +341,97 @@ begin
   for k := 1 to High(Ids) do if Copy(Said(Ids[k]), 1, 3) = 'ok ' then Inc(n);
   Check(Format('twelve people at once (%d answers)', [n]), n = High(Ids));
   Check('the database is written when an admin asks', Has(Said(Ask('boss', '/storage save', True)), 'Writing'));
+end;
+
+{ [Rights] (2.8.0): commands of the admins for people who are no admins of the server, by the SteamID Steam has confirmed - as
+  ZitroStats says (afzitro) and as settings.ini names them }
+procedure TheRights;
+const
+  ALL_OF_IT = '[Rights]'#10 + 'Admins = STEAM_0:0:3500001, nobody'#10 +
+    'Moderators = https://steamcommunity.com/profiles/76561197967265731/ [U:1:7000004]'#10 +
+    'CommandsOfModerators = /whofrom, multi'#10;
+var
+  S: string;
+
+  { a / command of a player as the script hands it over; "!" in front: typed in the chat. Its lines and the table of its search }
+  function Run(Slot: Integer; const C, P: string): string;
+  var
+    T: Integer;
+
+    procedure Take;
+    var
+      k: Integer;
+    begin
+      T := 0;
+      while (T < 500) and SlotBusy(Slot) do begin Sleep(10); Inc(T); end;
+      for k := 0 to OutCount(Slot) - 1 do Result := Result + string(OutLine(Slot, k)) + #10;
+    end;
+
+  begin
+    Result := '';
+    if RunCmd(Slot, PChar(C), PChar(P), False, PChar('Tester')) = 0 then Exit;
+    Take;
+    if not StartedTask(Slot) then Exit;
+    T := 0;
+    while (T < 500) and not TaskDone(Slot) do begin Sleep(10); Inc(T); end;
+    RenderRes(Slot);
+    Take;
+  end;
+
+  function May(Slot: Integer; const Yes, No: string): Boolean;
+  var
+    W: TStringList;
+    k: Integer;
+  begin
+    Result := True;
+    W := TStringList.Create;
+    try
+      W.Delimiter := ' ';
+      W.DelimitedText := Yes;
+      for k := 0 to W.Count - 1 do
+        if not MayRun(Slot, PChar(W[k])) then begin Result := False; WriteLn('        not: ', W[k]); end;
+      W.DelimitedText := No;
+      for k := 0 to W.Count - 1 do
+        if MayRun(Slot, PChar(W[k])) then begin Result := False; WriteLn('        given: ', W[k]); end;
+    finally W.Free; end;
+  end;
+
+begin
+  Settings(2, '');
+  Check('a player gets none of the admins'' commands', May(4, '', 'searchall storage af af_help af_next login visits') and
+    Has(Run(4, 'searchall', 'tlum'), 'for admins on this server'));
+  Check('ZitroStats gives two of them: by every name and form', May(5, 'searchall multi multiaccounts multip multiid af af_help',
+    'storage af_search privacy af_forget login af_next'));
+  S := Run(5, 'searchall', 'tlum');
+  { which of the forty stand on the first page depends on who came last, and all of them came within a moment }
+  if not Has(S, 'Tlum') then WriteLn(S);
+  Check('it runs as an admin''s', Has(S, 'Tlum') and not Has(S, 'for admins on this server'));
+  Check('and so do the pages of its list', May(5, 'af_next af_page', '') and Has(Run(5, 'af_next', ''), 'Tlum'));
+  Check('"/af searchall" too', Has(Run(5, 'af', 'searchall tlum01'), 'Tlum01'));
+  Check('another one is refused', Has(Run(5, 'storage', ''), 'for admins on this server'));
+  S := Run(5, 'af_help', '');
+  Check('the help lists those the player has', Has(S, '/searchall t*') and Has(S, '/multi strong') and Has(S, 'Admin: who is who') and
+    not Has(S, '/privacy k*') and not Has(S, '/storage') and not Has(S, 'Admin: the database') and not Has(S, 'Admin: visits'));
+  Run(5, '!mystatus', '');
+  Check('a list of a player is none of theirs', May(5, '', 'af_next'));
+  Check('the database only by its name', May(6, 'storage afstorage', 'searchall af_forget'));
+
+  Settings(2, ALL_OF_IT);
+  Check('[Rights] count for nobody Steam has not confirmed', May(7, '', 'searchall af_help'));
+  Confirmed(7, PChar('S7000002'));
+  Confirmed(8, PChar('76561197967265731'));
+  Confirmed(9, PChar('S7000004'));
+  Confirmed(10, PChar('S7000005'));
+  Check('STEAM_0:0:3500001: every command but those of the database', May(7, 'searchall privacy checkp visitsp af_help',
+    'storage af_forget login'));
+  Check('the address of a profile: the named ones, by any of their names', May(8, 'visitsof whofrom multi', 'searchall storage'));
+  Check('[U:1:7000004] too', May(9, 'whofrom', 'searchall'));
+  Check('and nobody else', May(10, '', 'whofrom multi af_help'));
+  Check('an address in full, as for an admin', Has(Run(7, 'privacy', 'i Anna'), '10.9.0.1'));
+  Confirmed(7, PChar(''));
+  Check('gone with the player', May(7, '', 'searchall af_help af_next'));
+  Settings(2, '');
+  Check('and with the line of settings.ini', May(8, '', 'whofrom multi'));
 end;
 
 begin
@@ -293,6 +457,15 @@ begin
   Login := TLogin(Bind('Login_Player'));
   VisitNote := TVisitNote(Bind('Visit_Note'));
   Cleanup := TPlain(Bind('Cleanup'));
+  RunCmd := TRunCmd(Bind('Run_Command'));
+  MayRun := TMayRun(Bind('May_Run'));
+  Confirmed := TConfirmed(Bind('Steam_Confirmed'));
+  SlotBusy := TSlotFlag(Bind('Command_Busy'));
+  StartedTask := TSlotFlag(Bind('Command_Started_Task'));
+  TaskDone := TSlotFlag(Bind('Is_Task_Complete'));
+  OutCount := TSlotCount(Bind('Out_Count'));
+  OutLine := TSlotLine(Bind('Out_Line'));
+  RenderRes := TSelect(Bind('Render_Result'));
 
   Settings(2, '');
   StartLoad(PChar(ExpandFileName('afwebcmd.dat')));
@@ -309,6 +482,7 @@ begin
   TheList;
   TheStates;
   TheAnswers;
+  TheRights;
   Cleanup();
   FreeLibrary(Lib);
   if Failed > 0 then begin WriteLn(Failed, ' FAILED'); Halt(1); end;

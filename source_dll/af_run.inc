@@ -127,7 +127,7 @@ begin
       Idx := -1;
       TaskType := TASK_VISIT_STATS;
       Kind := 0;
-      Say(Slot, CLR_INFO, 'The visits of the server by country (' + Why + ')...');
+      SayTitle(Slot, 'The visits of the server by country (' + Why + ')');
     end
     else if ServerWide and (Target = '') then
     begin
@@ -146,7 +146,7 @@ begin
             Clean := False;
           end;
         end;
-        Say(Slot, CLR_INFO, 'Who came to the server, ' + Order + ' (' + Why + '; at most ' + IntToStr(Rows) + ')...');
+        SayTitle(Slot, 'Who came to the server, ' + Order + ' (' + Why + '; at most ' + IntToStr(Rows) + ')');
       end
       else
       begin
@@ -154,7 +154,7 @@ begin
         Kind := 0;
         { another order is that of the newest ones: they are chosen first }
         if Sort = SORT_LATEST_DOWN then Order := '' else Order := ', ' + Order;
-        Say(Slot, CLR_INFO, 'The newest visits of the server (' + Why + '; at most ' + IntToStr(Rows) + ')' + Order + '...');
+        SayTitle(Slot, 'The newest visits of the server (' + Why + '; at most ' + IntToStr(Rows) + ')' + Order);
       end;
     end
     else
@@ -168,8 +168,8 @@ begin
       if ByCountry then Kind := 1 else Kind := 0;
       Word1 := '';
       if Unique and ByCountry then Word1 := ' by country' else if Unique then Word1 := ' by address';
-      Say(Slot, CLR_INFO, 'Visits of #' + IntToStr(Idx) + ' ' + GetProfileActiveNameSafe(Idx) + Word1 + ', ' + Order +
-          ' (' + Why + ')...');
+      SayTitle(Slot, 'Visits of #' + IntToStr(Idx) + ' ' + GetProfileActiveNameSafe(Idx) + Word1 + ', ' + Order +
+          ' (' + Why + ')');
     end;
     Result := StartTaskFor(Slot, TaskType, Kind, Sort, Idx, Rows, Range,
       False, False, Masked, Clean);
@@ -194,22 +194,21 @@ begin
   end;
   if (Word1 = 'top') or (Word1 = 'topcomputers') or (Word1 = 'toppc') then
   begin
-    Say(Slot, CLR_INFO, 'The computers that the most accounts have played from...');
+    SayTitle(Slot, 'The computers that the most accounts have played from');
     Result := StartTaskFor(Slot, TASK_MULTI_TOP, 0, SORT_COUNT_DOWN, -1, 0, '',
       False, False, False, False);
     Exit;
   end;
   if (Word1 = 'topaddresses') or (Word1 = 'topip') or (Word1 = 'topaddr') then
   begin
-    Say(Slot, CLR_INFO, 'The addresses that the most accounts have played from...');
+    SayTitle(Slot, 'The addresses that the most accounts have played from');
     Result := StartTaskFor(Slot, TASK_MULTI_TOP, 1, SORT_COUNT_DOWN, -1, 0, '',
       False, False, False, False);
     Exit;
   end;
   if (Word1 = 'strong') or (Word1 = 'report') then
   begin
-    Say(Slot, CLR_INFO, 'Accounts worth a look (' + IntToStr(Settings.MultiReportScore) +
-        ' points or more)...');
+    SayTitle(Slot, 'Accounts worth a look (' + IntToStr(Settings.MultiReportScore) + ' points or more)');
     Result := StartTaskFor(Slot, TASK_MULTI, 1, SORT_CLOSEST, -1, 0, '',
       False, False, False, False);
     Exit;
@@ -219,7 +218,7 @@ begin
     Sort := ParseSortWord(Word1);
     if Sort >= 0 then
     begin
-      Say(Slot, CLR_INFO, 'Looking for accounts that share a computer or an address...');
+      SayTitle(Slot, 'Accounts that share a computer or an address');
       Result := StartTaskFor(Slot, TASK_MULTI, 0, Sort, -1, 0, '',
         False, False, False, False);
       Exit;
@@ -233,7 +232,7 @@ begin
     ViewMultiOf(Slot, Idx);
     Exit;
   end;
-  Say(Slot, CLR_INFO, 'Looking for accounts that share a computer or an address...');
+  SayTitle(Slot, 'Accounts that share a computer or an address');
   Result := StartTaskFor(Slot, TASK_MULTI, 0, SORT_CLOSEST, -1, 0, '',
     False, False, False, False);
 end;
@@ -346,8 +345,7 @@ begin
       2: Word1 := 'token';
     else Word1 := 'lev';
     end;
-    Say(Slot, CLR_INFO, 'Fuzzy search: "' + Phrase + '" (' + Word1 + ', at least ' +
-        IntToStr(MinLevel) + '%)...');
+    SayTitle(Slot, 'Fuzzy search: "' + Phrase + '" (' + Word1 + ', at least ' + IntToStr(MinLevel) + '%)');
     Result := StartTaskFor(Slot, TASK_ADVANCED_SEARCH, Algo, MinLevel, -1, 50, Phrase,
       SearchAll, False, False, False);
   finally W.Free; end;
@@ -489,7 +487,7 @@ begin
   begin
     Rest := UnquotedText(P);
     if Rest = '' then begin SayUsage(Slot, C); Exit; end;
-    Say(Slot, CLR_INFO, 'Looking for ' + Rest + '...');
+    SayTitle(Slot, 'Accounts with "' + Rest + '" in their name');
     Result := StartTaskFor(Slot, TASK_SEARCH, 0, SORT_ID_UP, -1, 0, Rest, False, True,
       False, False);
     Exit;
@@ -498,7 +496,7 @@ begin
   begin
     Rest := UnquotedText(P);
     if Rest = '' then begin SayUsage(Slot, C); Exit; end;
-    Say(Slot, CLR_INFO, 'Looking for ' + Rest + ' in every name ever used...');
+    SayTitle(Slot, 'Accounts with "' + Rest + '" in any name they ever used');
     Result := StartTaskFor(Slot, TASK_SEARCHID, 0, SORT_ID_UP, -1, 0, Rest, True, True,
       False, False);
     Exit;
@@ -574,6 +572,10 @@ begin
       if not TargetOf(Slot, Rest, Idx) then Exit;
     end;
     if C = 'privacyall' then q := TASK_PRIVACYID else q := TASK_PRIVACY;
+    { "The addresses #12 Kowal uses now", without the number of them }
+    Rest := Copy(KindWord(Kind, 2), 3, 20) + ' #' + IntToStr(Idx) + ' ' + GetProfileActiveNameSafe(Idx);
+    if C = 'privacyall' then Rest := Rest + ' ever used' else Rest := Rest + ' uses now';
+    SayTitle(Slot, 'The ' + Rest, False);
     Result := StartTaskFor(Slot, q, Kind, Sort, Idx, 200, '', False, False,
       False, False);
     Exit;
@@ -602,11 +604,18 @@ begin
       SayUsage(Slot, C);
       Exit;
     end;
-    Say(Slot, CLR_INFO, 'Looking for that ' + LowerCase(KindName(Kind)) + '...');
-    { with the asker's own account, whose address is compared whole }
-    Result := StartTaskFor(Slot, TASK_CHECKD, Kind, SORT_ID_UP, OnlineProfileOf(Slot), 0, Rest,
-      False, True, False, False);
-    Exit;
+    { "/checkd h #12": an account where a value belongs. No Steam id, computer or address looks like that, so
+      the account is compared, as /checkp does it }
+    if (Kind <> KIND_NAME) and IsAccountForm(Rest, Idx, Known) then
+      C := 'checkp'
+    else
+    begin
+      SayTitle(Slot, 'Accounts with the ' + Copy(KindWord(Kind, 1), 3, 20) + ' ' + Rest);
+      { with the asker's own account, whose address is compared whole }
+      Result := StartTaskFor(Slot, TASK_CHECKD, Kind, SORT_ID_UP, OnlineProfileOf(Slot), 0, Rest,
+        False, True, False, False);
+      Exit;
+    end;
   end;
   if C = 'checkp' then
   begin
@@ -634,7 +643,8 @@ begin
       SayNoAccount(Slot, Rest);
       Exit;
     end;
-    Say(Slot, CLR_INFO, 'Comparing account #' + IntToStr(Idx) + ' with the others...');
+    SayTitle(Slot, 'Accounts that share ' + KindWord(Kind) + ' with #' + IntToStr(Idx) + ' ' +
+      GetProfileActiveNameSafe(Idx));
     Result := StartTaskFor(Slot, TASK_CHECKP, Kind, SORT_ID_UP, Idx, 0, '',
       False, False, False, False);
     Exit;
@@ -653,7 +663,7 @@ begin
     end;
     NextView[Slot].ListKey := Kind;
     NextView[Slot].ListDesc := Desc;
-    Say(Slot, CLR_INFO, 'All accounts, ' + ListOrderText(Kind, Desc) + '...');
+    SayTitle(Slot, 'All accounts, ' + ListOrderText(Kind, Desc));
     Result := StartTaskFor(Slot, TASK_LIST, 0, SORT_ID_UP, -1, 0, '', False, False,
       False, False);
     Exit;
@@ -723,7 +733,7 @@ begin
       Exit;
     end;
     if VisitRangeBad(Slot, Rest, Why) then Exit;
-    Say(Slot, CLR_INFO, 'Looking for the players who come from ' + Word1 + ' (' + Why + ')...');
+    SayTitle(Slot, 'Players who come from ' + Word1 + ' (' + Why + ')');
     Result := StartTaskFor(Slot, TASK_VISITS_OF, 0, SORT_COUNT_DOWN, -1, 0, Rest,
       False, False, False, False);
     Exit;
@@ -773,8 +783,8 @@ begin
       KIND_HWID: Rest := GetProfileActiveHWIDSafe(Idx);
     else Rest := GetProfileActiveIPSafe(Idx);
     end;
-    Say(Slot, CLR_INFO, 'The places of account #' + IntToStr(Idx) + ' and of every account with the same ' +
-        LowerCase(KindName(Kind)) + '...');
+    SayTitle(Slot, 'The places of account #' + IntToStr(Idx) + ' and of every account with the same ' +
+        Copy(KindWord(Kind, 1), 3, 20));
     Result := StartTaskFor(Slot, TASK_LOCATE_ALL, Kind, SORT_ID_UP, Idx, 0, Rest,
       False, False, False, False);
     Exit;
@@ -794,7 +804,7 @@ begin
       Say(Slot, CLR_WARN, 'dns: and zip: are for admins on this server.');
       Exit;
     end;
-    Say(Slot, CLR_INFO, 'Looking for players in ' + P + '...');
+    SayTitle(Slot, 'Players in ' + P);
     Result := StartTaskFor(Slot, TASK_GEOSEARCH, 0, SORT_ID_UP, -1, 0, P,
       False, True, False, False);
     Exit;
@@ -980,7 +990,7 @@ end;
 function RunCommandOn(Slot: Integer; Cmd, Params: PChar; IsAdmin: Boolean;
   Who: PChar): Integer;
 var
-  C, P, Why, FormWhy, Typed, Stem, Sign: string;
+  C, P, Why, FormWhy, Typed, Stem, Sign, Rights: string;
   Scope: Integer;
   FormUsed, Chat, OwnOnly: Boolean;
 begin
@@ -988,6 +998,7 @@ begin
   FormUsed := False;
   FormWhy := '';
   Why := '';
+  Rights := '';
   if (Slot < 1) or (Slot > MAX_SLOTS) then Exit;
   C := LowerCase(Trim(string(Cmd)));
   P := Trim(string(Params));
@@ -995,7 +1006,14 @@ begin
   Chat := Copy(C, 1, 1) = '!';
   if Chat then Delete(C, 1, 1);
   if C = '' then Exit;
+  if C = 'af' then ExpandAf(C, P);
   Typed := C;
+  { an admin's command somebody has by their SteamID ([Rights]) runs as an admin's }
+  if not IsAdmin and (Slot <= PLAYER_SLOTS) and FormKnown(C) then
+  begin
+    Rights := RightsOf(Slot);
+    if RunsByRight(Slot, C, Rights) then IsAdmin := True else Rights := '';
+  end;
   Sign := SignOf(Chat, IsAdmin);
   ExpandTargetForm(C, P, Sign, IsAdmin or (Settings.CmdProfiles > 1), FormUsed, FormWhy);
   if not IsKnownCommand(C) then Exit;
@@ -1115,11 +1133,14 @@ begin
   { the slot is busy from here on: whatever fails before the worker runs frees it again }
   try
     OutClear(Slot);
+    ViewerRights[Slot] := Rights;
+    if (Slot <= PLAYER_SLOTS) and (C <> 'next') and (C <> 'prev') and (C <> 'page') then
+      if Rights <> '' then RightList[Slot] := C else RightList[Slot] := '';
     if IsAdmin then
     begin
       Why := Trim(string(Params));
       if C = 'af_forget' then Why := ForgetLogText(Why);
-      LogEvent(TrimRight(string(Who) + ': ' + Sign + Typed + ' ' + Why));
+      LogEvent(TrimRight(string(Who) + BoolToStr(Rights <> '', ' (by SteamID)', '') + ': ' + Sign + Typed + ' ' + Why));
     end;
     StartBackground(TCommandThread.Create(Slot, C, P, string(Who), IsAdmin, Chat));
     Result := CMD_TASK;

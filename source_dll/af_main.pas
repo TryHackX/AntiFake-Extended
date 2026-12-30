@@ -37,6 +37,7 @@ uses
   the removal of an account, and the door the script knocks on. }
 {$I af_text.inc}
 {$I af_commands.inc}
+{$I af_rights.inc}
 {$I af_views.inc}
 {$I af_dispatch.inc}
 {$I af_forget.inc}
@@ -55,7 +56,7 @@ exports
   Journal_Flush, Journal_Final, Get_Journal_Status, Get_Backup_List, Restore_Backup,
   Mysql_Tick, Get_Mysql_Status, Get_Load_Note, Notice_Line, Admin_Warning, Start_Save_For, Save_After_Load,
   { the door the script knocks on, and the lines it reads back }
-  Run_Command, Command_Busy, Command_Started_Task, Out_Count, Out_Line, Out_Color, Out_Drop,
+  Run_Command, May_Run, Steam_Confirmed, Command_Busy, Command_Started_Task, Out_Count, Out_Line, Out_Color, Out_Drop,
   Set_Online, Clear_Online, Render_Result, Multi_Notice, Log_Line, Web_Commands,
   Get_Multi_Links, Set_Multi_Verdict, Get_Multi_Verdict, Get_Multi_Stats,
   Get_Profile_Count, Get_Profile_Active_Name, Get_Profile_Active_Steam, Get_Profile_Active_HWID,

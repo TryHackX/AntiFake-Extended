@@ -32,17 +32,27 @@ type
     ListKey: Integer;    { /listprofiles: what it is sorted by (LIST_BY_*) }
     ListDesc: Boolean;
     ListDone: Boolean;   { the rows are in that order already }
+    Title: string[90];   { what the table shows: its head on every page }
   end;
 
 var
   NextView: array[0..MAX_SLOTS] of TViewOpt;
   ViewOpt: array[0..MAX_SLOTS] of TViewOpt;
+  { the page a finished search opens with; 0 = the first (a command of the website may name one) }
+  OpenPage: array[0..MAX_SLOTS] of Integer;
 
 { the options of the command that is being answered, back to the plain ones }
 procedure ClearNextView(Slot: Integer);
 begin
   if (Slot < 0) or (Slot > MAX_SLOTS) then Exit;
   FillChar(NextView[Slot], SizeOf(TViewOpt), 0);
+end;
+
+{ what the command looks for: said before the search, and the head of its table }
+procedure SayTitle(Slot: Integer; const Title: string; Aloud: Boolean = True);
+begin
+  if Aloud then Say(Slot, CLR_INFO, Title + '...');
+  if (Slot >= 0) and (Slot <= MAX_SLOTS) then NextView[Slot].Title := Copy(Title, 1, 90);
 end;
 
 { the options go with the search the slot has just started (StartTaskFor) }
@@ -331,6 +341,40 @@ begin
     Result := True;
 end;
 
+{ A search that found nobody. /checkp and /checkd say what was compared and what else may be asked: "nothing found"
+  alone looked like a command that does not work. }
+procedure SayNothingFound(Slot: Integer; const R: TSearchResult);
+var
+  P, K, Who: string;
+begin
+  P := PrefixFor(Slot);
+  K := Copy('nshi', R.Kind + 1, 1) + ' ';
+  Who := '#' + IntToStr(R.ProfileIndex);
+  if R.TaskType = TASK_CHECKP then
+  begin
+    if R.Compared = 0 then
+      Say(Slot, CLR_WARN, 'Account ' + Who + ' has no ' + Copy(KindWord(R.Kind, 1), 3, 20) + ' to compare.')
+    else if R.Compared = 1 then
+      Say(Slot, CLR_WARN, 'Account ' + Who + ' has used ' + KindWord(R.Kind, 1) + ', and no other account has it.')
+    else
+      Say(Slot, CLR_WARN, 'Account ' + Who + ' has used ' + KindWord(R.Kind, R.Compared) +
+        ', and no other account has any of them.');
+    if (R.Compared > 0) and MayUse(Slot, 'privacyall') then
+      Say(Slot, CLR_DATA, P + 'privacyall ' + K + Who + ' shows ' + BoolToStr(R.Compared = 1, 'it', 'them') + '.');
+    if MayUse(Slot, 'multi') then
+      Say(Slot, CLR_DATA, P + 'multi ' + Who + ' looks for accounts of the same person by every sign.');
+  end
+  else if R.TaskType = TASK_CHECKD then
+  begin
+    Say(Slot, CLR_WARN, 'No account has it.');
+    if MayUse(Slot, 'checkp') then
+      Say(Slot, CLR_DATA, P + 'checkd looks for one value. ' + P + 'checkp ' + K + WHO_ARG +
+        ' compares an account with the others.');
+  end
+  else
+    Say(Slot, CLR_WARN, 'No results found.');
+end;
+
 { One page of the result a slot is holding, drawn from a copy taken under the slot's lock (a new
   search or a player who leaves replaces the result meanwhile). In the tables of accounts the
   first column numbers the rows: a <command>p <row> asks about the account in that row. }
@@ -356,15 +400,17 @@ begin
   if not HasResult(Slot, Snap) then Exit;
   Total := R^.ResultCount;
   if Total > Length(R^.Results) then Total := Length(R^.Results);
+  Lead := Opt.Title;
   if Total = 0 then
   begin
+    if Lead <> '' then Say(Slot, CLR_INFO, Pad('---[ ' + Lead + ' ]---', VIEW_WIDTH, 2));
     if (Length(R^.Foreign) > 0) or (R^.ForeignNote <> '') then
     begin
       Say(Slot, CLR_WARN, 'Nothing found on this server.');
       SayForeign(Slot, R^.Foreign, R^.ForeignNote);
     end
     else
-      Say(Slot, CLR_WARN, 'No results found.');
+      SayNothingFound(Slot, R^);
     Exit;
   end;
   Pages := PagesOf(Total);
@@ -378,8 +424,9 @@ begin
   RowW := Length(IntToStr(Total));
   NW := ColWidth(Snap, 0, 'Name', 24);
 
-  Say(Slot, CLR_INFO, Pad('---[ AntiFake results (page ' + IntToStr(Page) + '/' +
-      IntToStr(Pages) + ') ]---', VIEW_WIDTH, 2));
+  if Lead = '' then Lead := 'AntiFake results';
+  When := ' (page ' + IntToStr(Page) + '/' + IntToStr(Pages) + ') ]---';
+  Say(Slot, CLR_INFO, Pad('---[ ' + Copy(Lead, 1, VIEW_WIDTH - 5 - Length(When)) + When, VIEW_WIDTH, 2));
 
   case R^.TaskType of
     TASK_SEARCH, TASK_SEARCHID, TASK_LIST:
@@ -856,5 +903,5 @@ var
   Snap: TSearchResult;
 begin
   Snap := ResultSnapshot(Slot);
-  if Snap.TaskType = TASK_STATUSA then RenderStatus(Slot) else RenderPage(Slot, 1);
+  if Snap.TaskType = TASK_STATUSA then RenderStatus(Slot) else RenderPage(Slot, Max(1, OpenPage[Slot]));
 end;
