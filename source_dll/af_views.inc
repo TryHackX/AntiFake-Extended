@@ -371,6 +371,7 @@ begin
   if Page < 1 then Page := 1;
   if Page > Pages then Page := Pages;
   ViewPage[Slot] := Page;
+  ViewPages[Slot] := Pages;
   First := (Page - 1) * PerPage;
   Last := First + PerPage - 1;
   if Last >= Total then Last := Total - 1;

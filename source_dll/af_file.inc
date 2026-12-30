@@ -420,8 +420,8 @@ begin
   begin
     if Asker > 0 then
       NoticeFor(Asker, Session, Settings.ColError, 'The database could not be written - the file that was there is kept.');
-    if Asker <> MAX_SLOTS then
-      Notice(MAX_SLOTS, Settings.ColError, 'The database could not be written - the file that was there is kept.');
+    if Asker <> CONSOLE_SLOT then
+      Notice(CONSOLE_SLOT, Settings.ColError, 'The database could not be written - the file that was there is kept.');
     Exit;
   end;
   if Asker <= 0 then Exit;

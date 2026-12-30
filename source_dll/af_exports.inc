@@ -133,6 +133,7 @@ begin
     else if K = 'hwiddays' then Result := Settings.HwidDays
     else if K = 'maxaddresses' then Result := Settings.MaxAddresses
     else if K = 'profiledays' then Result := Settings.ProfileDays
+    else if K = 'webcommands' then Result := Settings.WebCommands
     else if K = 'webstate' then Result := Ord(Settings.WebState)
     else if K = 'websettings' then Result := Ord(Settings.WebSettings)
     else if K = 'webverdicts' then Result := Ord(Settings.WebVerdicts)
@@ -1035,7 +1036,7 @@ begin
 end;
 
 { the next line of how something in the background ended, "slot|color|text", '' for none.
-  Slot 0 is every admin in the game and the console (Multi_Notice), MAX_SLOTS the console
+  Slot 0 is every admin in the game and the console (Multi_Notice), CONSOLE_SLOT the console
   alone. The script calls it every tick, so it also frees the background threads that have
   finished, and starts a full write that one of them waits for. }
 function Notice_Line(): PChar; cdecl;

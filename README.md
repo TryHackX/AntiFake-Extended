@@ -1,4 +1,4 @@
-# AntiFake Extended System Advanced 2.6.0
+# AntiFake Extended System Advanced 2.7.0
 
 Who is who on a **Soldat Dedicated Server 2.8.2 (Soldat 1.7.1)**: accounts, names, computers,
 addresses, where people play from, what Steam says about them, and which accounts belong to the
@@ -25,14 +25,15 @@ and does not get in its way.
 12. [Every setting](#every-setting)
 13. [Building from source](#building-from-source)
 14. [Troubleshooting](#troubleshooting)
-15. [Changes in 2.6.0](#changes-in-260)
-16. [Changes in 2.5.0](#changes-in-250)
-17. [Changes in 2.4.0](#changes-in-240)
-18. [Changes in 2.3.0](#changes-in-230)
-19. [Changes in 2.2.1](#changes-in-221)
-20. [Changes in 2.2.0](#changes-in-220)
-21. [Changes in 2.1.1](#changes-in-211)
-22. [Changes in 2.1](#changes-in-21)
+15. [Changes in 2.7.0](#changes-in-270)
+16. [Changes in 2.6.0](#changes-in-260)
+17. [Changes in 2.5.0](#changes-in-250)
+18. [Changes in 2.4.0](#changes-in-240)
+19. [Changes in 2.3.0](#changes-in-230)
+20. [Changes in 2.2.1](#changes-in-221)
+21. [Changes in 2.2.0](#changes-in-220)
+22. [Changes in 2.1.1](#changes-in-211)
+23. [Changes in 2.1](#changes-in-21)
 
 ---
 
@@ -873,6 +874,7 @@ WebState = 1                  ; publish the name, the port, settings.ini (no sec
 WebSettings = 0               ; 1 = a website may change the 33 settings of its list
 WebVerdicts = 0               ; 1 = a website may decide about two accounts
 WebRetentionFloor = 30        ; how long data is kept: 0 or at least this many days (1-3650)
+WebCommands = 1               ; commands typed in the chat of ZitroStats: 0 none, 1 players, 2 also admins
 ```
 
 **What a server publishes** (`af_web_servers`, one row per `MysqlServerId`): its version, the
@@ -993,6 +995,33 @@ The tables are made by the first game server of 2.2.0 that starts (its account a
 `CREATE`, `INDEX`, `ALTER`); the rights can be given only after that. A website that also shows the
 accounts reads `af_db_profiles`, `af_db_verdicts`, `af_db_geo` and `af_db_meta` with an account
 that may only read them; the row `format` of `af_db_meta` (6) says which layout `data` has.
+
+### Commands in the chat of ZitroStats
+
+Since 2.7.0 the commands of AntiFake can be typed in the chat of the ZitroStats website (7.30.0 and
+later), with the same answers, colours and columns as in the game. This part needs no database and
+works with every `Engine`: the worker of the website runs beside the game server and hands a command
+over as a file in the folder of the script.
+
+- `WebCommands = 0` - nobody's commands. `1` (the default) - those of the players, as far as
+  `[PlayerCommands]` lets them ask. `2` - also those of the admins, for whoever the website knows as
+  an admin; every such command is written to the log with their name and `(website)`. Their answers
+  show addresses and computers in full, as in the game, also where the panel of the website masks
+  them.
+- **The answer is only for the one who asked**, also after `!`: unlike the commands of ZitroStats,
+  nothing of AntiFake ever stands in the chat for everybody.
+- **"Your account" is the one used on the website.** ZitroStats names its SteamID or, without one,
+  its computer, and AntiFake looks for its own account of it. A Steam account that only shares the
+  computer is not taken for theirs.
+- `/af_next`, `/af_prev` and `/af_page` go on in the last list of the same person.
+- `HeavyCooldownSeconds` and `MaxListsPerSecond` hold as in the game; the pause between two commands
+  is the one of the website.
+- `/af_forget` and `/storage restore` stay in the game and in the console of the server.
+
+For those who write a website of their own: `webcmd.json` in the folder of the script lists the
+commands, `webcmd-<id>.txt` is a request and `webcmd-<id>.ans` its answer; the head of
+`source_dll/af_webcmd.inc` says what is in them. A request has to come from the user the server runs
+as, and it is thrown away when it is older than a minute.
 
 ---
 
@@ -1162,6 +1191,19 @@ closest match (`/multi`) that would not fit is shortened with `...` instead. A l
 still be wider - a long place, provider or host name - is cut at 98 characters and ends in
 `..`. One answer is `MaxQueuedLines` (200) lines at most; a longer one ends with a line that
 says it was cut there. Lower `ResultsPerPage` if the pages are too long.
+
+---
+
+## Changes in 2.7.0
+
+Upgrading from 2.6.0: `python3 install.py <server folder>`, or replace `antifake.pas` and the
+library together. `settings.ini` stays as it is; the one new key, `[Website] WebCommands`, is 1
+without a line of its own. The database file, the journal, the record of an account and the shared
+database keep their layout: servers of 2.4.0 to 2.7.0 work on one database.
+
+- **The commands can be typed in the chat of the ZitroStats website** (7.30.0 and later): those of
+  the players, each answer only for the one who asked, and with `WebCommands = 2` those of the
+  admins as well ([Commands in the chat of ZitroStats](#commands-in-the-chat-of-zitrostats)).
 
 ---
 

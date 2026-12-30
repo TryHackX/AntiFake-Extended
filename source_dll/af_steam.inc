@@ -202,7 +202,7 @@ begin
     if SteamQueue <> nil then SteamQueue.Clear;
   finally LeaveCriticalSection(SteamCS); end;
   if First then
-    Notice(MAX_SLOTS, Settings.ColError, 'Steam: ' + Why + ' - nothing more is asked until SteamApiKey in ' +
+    Notice(CONSOLE_SLOT, Settings.ColError, 'Steam: ' + Why + ' - nothing more is asked until SteamApiKey in ' +
       'settings.ini is changed.');
 end;
 
@@ -756,7 +756,7 @@ begin
         SteamRefusedKey := Settings.SteamKey;
         SteamLastError := 'SteamApiKey in settings.ini is not a Steam Web API key (only letters and digits)';
         if SteamQueue <> nil then SteamQueue.Clear;
-        Notice(MAX_SLOTS, Settings.ColError, 'Steam: ' + SteamLastError + ' - nothing is asked until it is changed.');
+        Notice(CONSOLE_SLOT, Settings.ColError, 'Steam: ' + SteamLastError + ' - nothing is asked until it is changed.');
         Exit;
       end;
       if SteamRefusedKey = Settings.SteamKey then Exit;

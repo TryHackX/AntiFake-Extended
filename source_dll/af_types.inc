@@ -8,7 +8,9 @@ const
   MAX_STRING_LEN = 64;
   { the server console and the remote admin have no player, so they get a context of their own }
   CONSOLE_SLOT = 33;
-  MAX_SLOTS = 33;
+  { who types in the chat of a website: a slot each, after the console's (af_webcmd.inc) }
+  WEB_SLOT = 34;
+  MAX_SLOTS = 41;
 
   KIND_NAME = 0;
   KIND_STEAM = 1;
@@ -80,7 +82,7 @@ const
 
   VISITS_MAGIC = $53545356;   { "VSTS": the visit section at the end of the database }
   DEF_ACTIVE_DAYS = 30;
-  AF_VERSION = '2.6.0';
+  AF_VERSION = '2.7.0';
   { where the data lives (Engine in settings.ini) }
   ENGINE_BIN = 0;      { local: the file alone }
   ENGINE_MIRROR = 1;   { the file, with a copy of it in the database for a website, read back at
@@ -345,9 +347,11 @@ type
     PlayerCommands: Boolean;
     ChatCommands: Boolean;
     DatabaseFile: string;
-    { [Website]: the state this server publishes for a website (af_web_servers), and whether the
-      website may change settings.ini and write the decisions of the admins (af_web_requests). Read
-      only at start; never changed from the website. }
+    { [Website]: the state this server publishes for a website (af_web_servers), whether the
+      website may change settings.ini and write the decisions of the admins (af_web_requests), and
+      whose commands its chat may run (af_webcmd.inc: 0 nobody's, 1 the players', 2 also the
+      admins'). Read only at start; never changed from the website. }
+    WebCommands: Integer;
     WebState: Boolean;
     WebSettings: Boolean;
     WebVerdicts: Boolean;

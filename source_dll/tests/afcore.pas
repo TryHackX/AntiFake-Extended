@@ -432,15 +432,15 @@ end;
 procedure TestWebsiteKeys;
 begin
   LoadNew('');
-  Check('[Website] defaults: WebState 1, WebSettings 0, WebVerdicts 0, WebRetentionFloor 30',
-    (NI('webstate') = 1) and (NI('websettings') = 0) and (NI('webverdicts') = 0) and (NI('webretentionfloor') = 30));
-  LoadNew('[Website]' + #13#10 + 'WebState = 0' + #13#10 + 'WebSettings = 1' + #13#10 + 'WebVerdicts = yes' + #13#10 +
+  Check('[Website] defaults: WebCommands 1, WebState 1, WebSettings 0, WebVerdicts 0, WebRetentionFloor 30',
+    (NI('webcommands') = 1) and (NI('webstate') = 1) and (NI('websettings') = 0) and (NI('webverdicts') = 0) and (NI('webretentionfloor') = 30));
+  LoadNew('[Website]' + #13#10 + 'WebCommands = 2' + #13#10 + 'WebState = 0' + #13#10 + 'WebSettings = 1' + #13#10 + 'WebVerdicts = yes' + #13#10 +
     'WebRetentionFloor = 60' + #13#10);
-  Check('[Website] read from the file', (NI('webstate') = 0) and (NI('websettings') = 1) and (NI('webverdicts') = 1) and
+  Check('[Website] read from the file', (NI('webcommands') = 2) and (NI('webstate') = 0) and (NI('websettings') = 1) and (NI('webverdicts') = 1) and
     (NI('webretentionfloor') = 60) and (Pos('(0 out of range, 0 unknown)', NS('message')) > 0));
-  LoadNew('WebRetentionFloor = 0' + #13#10 + 'WebSettings = maybe' + #13#10);
+  LoadNew('WebRetentionFloor = 0' + #13#10 + 'WebCommands = 3' + #13#10 + 'WebSettings = maybe' + #13#10);
   Check('[Website] out of range: the built-in value, and counted', (NI('webretentionfloor') = 30) and
-    (NI('websettings') = 0) and (Pos('(2 out of range, 0 unknown)', NS('message')) > 0));
+    (NI('webcommands') = 1) and (NI('websettings') = 0) and (Pos('(3 out of range, 0 unknown)', NS('message')) > 0));
 end;
 
 { ---------------- 3. the lists ---------------- }
@@ -515,8 +515,8 @@ begin
     Txt := O.AsJSON;
     Keys := O.Arrays['keys'];
     Ro := O.Arrays['readonly'];
-    Check(Format('the list of a website has 33 keys (%d), the list it never changes 51 (%d)', [Keys.Count, Ro.Count]),
-      (Keys.Count = 33) and (Ro.Count = 51));
+    Check(Format('the list of a website has 33 keys (%d), the list it never changes 52 (%d)', [Keys.Count, Ro.Count]),
+      (Keys.Count = 33) and (Ro.Count = 52));
     Wrong := 0;
     Why := '';
     for k := 0 to High(EXPECTED) do
@@ -592,7 +592,7 @@ begin
         end;
       if Why <> '' then Note(Why);
       Check(Format('completeness: each of the %d keys of the parser is on exactly one of the two lists', [Parser.Count]),
-        (Wrong = 0) and (Parser.Count = 84) and (Listed.Count = 84));
+        (Wrong = 0) and (Parser.Count = 85) and (Listed.Count = 85));
     finally
       Parser.Free;
       Listed.Free;

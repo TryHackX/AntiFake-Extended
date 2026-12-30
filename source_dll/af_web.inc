@@ -594,7 +594,7 @@ begin
           WebWarned[Key] := True;
           Name := Format('%s is %d here and %d on server %d; the cleanup of every server of this database keeps the most of them',
             [RET_KEYS[Key], Own, V[Key], Id]);
-          Notice(MAX_SLOTS, Settings.ColWarn, 'AntiFake: ' + Name);
+          Notice(CONSOLE_SLOT, Settings.ColWarn, 'AntiFake: ' + Name);
           LogEvent('shared database: ' + Name);
         end;
       end;

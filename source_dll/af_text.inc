@@ -63,6 +63,8 @@ var
   OnlineCS: TRTLCriticalSection;
   { the page a player is looking at, so /af_next and /af_prev know where they are }
   ViewPage: array[0..MAX_SLOTS] of Integer;
+  { and how many pages the list has that was drawn last; a website shows its buttons by it }
+  ViewPages: array[0..MAX_SLOTS] of Integer;
 
 type
   TOnlineRow = record
@@ -107,6 +109,8 @@ begin
   Row := OnlineRow(Slot);
   if Slot = CONSOLE_SLOT then
     Result := 'The console has no account of its own.'
+  else if Slot >= WEB_SLOT then
+    Result := 'AntiFake has no account of yours: play here once with the account you use on the website.'
   else if Row.Here and (Row.Profile < 0) then
     Result := 'Waiting for Steam to confirm your account, try again in a moment.'
   else

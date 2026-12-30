@@ -41,6 +41,7 @@ uses
 {$I af_dispatch.inc}
 {$I af_forget.inc}
 {$I af_run.inc}
+{$I af_webcmd.inc}
 
 exports
   Start_Search_Task, Is_Task_Complete, Is_Task_In_Progress, Select_Task_Result,
@@ -55,7 +56,7 @@ exports
   Mysql_Tick, Get_Mysql_Status, Get_Load_Note, Notice_Line, Admin_Warning, Start_Save_For, Save_After_Load,
   { the door the script knocks on, and the lines it reads back }
   Run_Command, Command_Busy, Command_Started_Task, Out_Count, Out_Line, Out_Color, Out_Drop,
-  Set_Online, Clear_Online, Render_Result, Multi_Notice, Log_Line,
+  Set_Online, Clear_Online, Render_Result, Multi_Notice, Log_Line, Web_Commands,
   Get_Multi_Links, Set_Multi_Verdict, Get_Multi_Verdict, Get_Multi_Stats,
   Get_Profile_Count, Get_Profile_Active_Name, Get_Profile_Active_Steam, Get_Profile_Active_HWID,
   Get_Profile_Register_Time, Get_Profile_Last_Played, Get_Profile_Time_Played, Get_Profile_Time_Spectator,
@@ -94,6 +95,7 @@ initialization
     OnlineProfile[i] := -1;
     OnlineHere[i] := False;
     ViewPage[i] := 1;
+    ViewPages[i] := 0;
     LastCmdAt[i] := 0;
     LastHeavyAt[i] := 0;
   end;

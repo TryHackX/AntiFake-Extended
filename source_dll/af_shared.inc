@@ -750,7 +750,7 @@ begin
   if Tell then
   begin
     LogEvent('shared database: ' + Why + ' - the changes wait here and go in once it answers');
-    Notice(MAX_SLOTS, Settings.ColWarn, 'Shared database: ' + Why + ' - the changes wait here and go in once it answers.');
+    Notice(CONSOLE_SLOT, Settings.ColWarn, 'Shared database: ' + Why + ' - the changes wait here and go in once it answers.');
   end;
   { what waits is kept beside the file every half a minute, so a server that is killed meanwhile
     still sends it after its next start }
@@ -776,7 +776,7 @@ begin
   if Back then
   begin
     LogEvent('shared database: it answers again, the changes that waited are in');
-    Notice(MAX_SLOTS, Settings.ColGood, 'Shared database: it answers again, the changes that waited are in.');
+    Notice(CONSOLE_SLOT, Settings.ColGood, 'Shared database: it answers again, the changes that waited are in.');
   end;
 end;
 
@@ -804,7 +804,7 @@ begin
   if First then
   begin
     LogEvent('shared database: ' + Text);
-    Notice(MAX_SLOTS, Settings.ColWarn, 'Shared database: ' + Text + '.');
+    Notice(CONSOLE_SLOT, Settings.ColWarn, 'Shared database: ' + Text + '.');
   end;
   raise Exception.Create(Text);
 end;

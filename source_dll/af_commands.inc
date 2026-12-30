@@ -552,7 +552,8 @@ begin
   { the clock went back (the end of summer time): what was noted in the "future" waits no more }
   if LastCmdAt[Slot] > NowT then LastCmdAt[Slot] := 0;
   if LastHeavyAt[Slot] > NowT then LastHeavyAt[Slot] := 0;
-  if Settings.CommandCooldownSeconds > 0 then
+  { the website holds its own pause between two commands, and turns the pages without one }
+  if (Settings.CommandCooldownSeconds > 0) and (Slot < WEB_SLOT) then
     if NowT - LastCmdAt[Slot] < Settings.CommandCooldownSeconds / 86400.0 then
     begin
       Wait := Round((Settings.CommandCooldownSeconds / 86400.0 - (NowT - LastCmdAt[Slot])) * 86400) + 1;
@@ -1314,13 +1315,45 @@ begin
     Why := 'Nobody is at position ' + IntToStr(Rank) + ' of the ZitroStats ranking.';
 end;
 
+{ The account here of a player as ZitroStats knows them: by the SteamID, else by the computer (an account
+  without Steam), -1 for none. Of several accounts of a computer the one with this name comes first (a name
+  of its own is no proof, the computer is); Own: the player asks about themselves, so an account with a
+  SteamID, which may be somebody else's of the same computer, is not theirs. On a worker. }
+function AccountOfPlayer(const Name, Steam, Hwid: string; Own: Boolean): Integer;
+var
+  j, Acc: Integer;
+begin
+  Result := -1;
+  LockProfiles;
+  try
+    if Steam <> '' then
+    begin
+      { the id as ZitroStats keeps it, or in any of the other ways it can be written }
+      Result := ProfileOfSteam(Steam);
+      if (Result < 0) and (SteamToId64(Steam) <> '') then Result := ProfileOfId64(SteamToId64(Steam));
+      Exit;
+    end;
+    if Hwid = '' then Exit;
+    j := IndexFirst(HwidIndex, Hwid);
+    while (j >= 0) and (j < HwidIndex.Count) and (HwidIndex[j] = Hwid) do
+    begin
+      Acc := Integer(PtrInt(HwidIndex.Objects[j]));
+      Inc(j);
+      if (Acc < 0) or (Acc >= ProfileCount) then Continue;
+      if Own and (GetProfileActiveSteam(Acc) <> '') then Continue;
+      if Result < 0 then Result := Acc;
+      if SameText(GetProfileActiveName(Acc), Trim(Name)) then Exit(Acc);
+    end;
+  finally UnlockProfiles; end;
+end;
+
 { "^3" among the words (from <command>i 3): the account here of the player at position 3 of
   the ZitroStats ranking, by the SteamID, else by the computer (an account without Steam), else
   by the whole name - then Why says so while the result is True. On a worker. }
 function RankTargets(var P: string; var Why: string): Boolean;
 var
   W: TStringList;
-  i, j, Rank, Acc, First: Integer;
+  i, Rank, Acc: Integer;
   Name, Steam, Hwid: string;
 begin
   Result := True;
@@ -1339,38 +1372,7 @@ begin
         Result := False;
         Exit;
       end;
-      Acc := -1;
-      if Steam <> '' then
-      begin
-        { the id as ZitroStats keeps it, or in any of the other ways it can be written }
-        LockProfiles;
-        try
-          Acc := ProfileOfSteam(Steam);
-          if (Acc < 0) and (SteamToId64(Steam) <> '') then Acc := ProfileOfId64(SteamToId64(Steam));
-        finally UnlockProfiles; end;
-      end;
-      if (Acc < 0) and (Steam = '') and (Hwid <> '') then
-      begin
-        { the accounts of that computer here: the one with this name, else the first of them
-          (a name of its own is no proof, the computer is) }
-        LockProfiles;
-        try
-          j := IndexFirst(HwidIndex, Hwid);
-          First := -1;
-          while (j >= 0) and (j < HwidIndex.Count) and (HwidIndex[j] = Hwid) do
-          begin
-            Acc := Integer(PtrInt(HwidIndex.Objects[j]));
-            if (Acc >= 0) and (Acc < ProfileCount) then
-            begin
-              if First < 0 then First := Acc;
-              if SameText(GetProfileActiveName(Acc), Trim(Name)) then Break;
-            end;
-            Acc := -1;
-            Inc(j);
-          end;
-          if Acc < 0 then Acc := First;
-        finally UnlockProfiles; end;
-      end;
+      Acc := AccountOfPlayer(Name, Steam, Hwid, False);
       if Acc < 0 then
       begin
         Acc := AccountNamed(Name);

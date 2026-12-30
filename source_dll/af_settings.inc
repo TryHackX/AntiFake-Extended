@@ -138,6 +138,7 @@ begin
   S.PlayerCommands := False;
   S.ChatCommands := False;
   S.DatabaseFile := 'nickreg/antifake.dat';
+  S.WebCommands := 1;
   S.WebState := True;
   S.WebSettings := False;
   S.WebVerdicts := False;
@@ -385,6 +386,7 @@ begin
   else if K = 'maxaddresses' then S.MaxAddresses := SettingRet(Value, DEF_MAX_ADDRESSES, 0, 1000, Bad, S.RetBad, RET_MAX_ADDRESSES)
   else if K = 'profiledays' then S.ProfileDays := SettingInt(Value, DEF_PROFILE_DAYS, 0, 3650, Bad)
   { [Website] }
+  else if K = 'webcommands' then S.WebCommands := SettingInt(Value, 1, 0, 2, Bad)
   else if K = 'webstate' then S.WebState := SettingBool(Value, True, Bad)
   else if K = 'websettings' then S.WebSettings := SettingBool(Value, False, Bad)
   else if K = 'webverdicts' then S.WebVerdicts := SettingBool(Value, False, Bad)
@@ -529,7 +531,7 @@ type
   end;
 
 const
-  AF_SETTINGS_NEVER: array[0..50] of TAfNeverKey = (
+  AF_SETTINGS_NEVER: array[0..51] of TAfNeverKey = (
     (Section: 'General'; Key: 'DatabaseFile'; Secret: False),
     (Section: 'General'; Key: 'SaveIntervalMinutes'; Secret: False),
     (Section: 'Storage'; Key: 'JournalSeconds'; Secret: False),
@@ -577,6 +579,7 @@ const
     (Section: 'Steam'; Key: 'SteamCurlPath'; Secret: False),
     (Section: 'Steam'; Key: 'SteamTimeoutSeconds'; Secret: False),
     (Section: 'Retention'; Key: 'ProfileDays'; Secret: False),
+    (Section: 'Website'; Key: 'WebCommands'; Secret: False),
     (Section: 'Website'; Key: 'WebState'; Secret: False),
     (Section: 'Website'; Key: 'WebSettings'; Secret: False),
     (Section: 'Website'; Key: 'WebVerdicts'; Secret: False),
@@ -646,6 +649,7 @@ begin
   else if K = 'steamcurlpath' then Result := S.CurlPath
   else if K = 'steamtimeoutseconds' then Result := IntToStr(S.CurlTimeoutSeconds)
   else if K = 'profiledays' then Result := IntToStr(S.ProfileDays)
+  else if K = 'webcommands' then Result := IntToStr(S.WebCommands)
   else if K = 'webstate' then Result := IntToStr(Ord(S.WebState))
   else if K = 'websettings' then Result := IntToStr(Ord(S.WebSettings))
   else if K = 'webverdicts' then Result := IntToStr(Ord(S.WebVerdicts))

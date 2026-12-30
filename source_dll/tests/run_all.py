@@ -29,7 +29,9 @@ WINDOWS = os.name == 'nt'
 EXE = '.exe' if WINDOWS else ''
 LIBRARY = 'antifake_dll.dll' if WINDOWS else 'antifake_dll.so'
 PASSWORD = 'aftest'
-TESTS = ('afcore', 'afexamples', 'affixture', 'aflint', 'aftest', 'afconv', 'afstress', 'aflinks', 'afmysql', 'afshared', 'afweb')
+TESTS = ('afcore', 'afexamples', 'affixture', 'aflint', 'aftest', 'afconv', 'afstress', 'afwebcmd', 'aflinks', 'afmysql', 'afshared', 'afweb')
+# the made-up ZitroStats library of afwebcmd, as the compiler names it and under the name AntiFake looks for
+ZITRO = ('afzitro.dll', 'zitrostats_dll.dll') if WINDOWS else ('libafzitro.so', 'zitrostats_dll.so')
 SQL = ('aflinks', 'afmysql', 'afshared', 'afweb')
 WINDOWS_ONLY = ('aftest',)
 
@@ -166,7 +168,8 @@ def main():
 
     # ---- the programs, each with its units in a folder of its own
     names = [t for t in TESTS if not args.only or any(word in t for word in args.only)]
-    helpers = [n for n, users in (('mkdb', ('afconv', 'afmysql', 'afshared', 'aftest')), ('afforget', ('afweb',))) if set(users) & set(names)]
+    helpers = [n for n, users in (('mkdb', ('afconv', 'afmysql', 'afshared', 'aftest')), ('afforget', ('afweb',)), ('afzitro', ('afwebcmd',)))
+               if set(users) & set(names)]
 
     def compile_one(name):
         folder = build / name
@@ -198,9 +201,11 @@ def main():
             if args.old:
                 shutil.copy2(args.old, folder / ('old-' + LIBRARY))
             old = [folder / ('old-' + LIBRARY)] if args.old else []
+            if name == 'afwebcmd':
+                shutil.copy2(build / 'afzitro' / ZITRO[0], folder / ZITRO[1])
             arguments = {'afcore': [library, source] + old, 'afexamples': [library, tree / 'Example-configs'],
                          'affixture': [folder / 'fixtures'], 'aftest': [library, start], 'afconv': [library, start],
-                         'aflinks': [library] + database + ['links.json'],
+                         'afwebcmd': [library, ZITRO[1]], 'aflinks': [library] + database + ['links.json'],
                          'afmysql': [library, start] + database, 'afshared': [library, start] + database,
                          'afweb': [library] + database + [build / 'afforget' / ('afforget' + EXE)] + old}.get(name, [library])
             begun = time.monotonic()
@@ -227,7 +232,7 @@ def main():
                 results.append((name, 'skipped', 'no database: --mariadb FOLDER', 0))
             elif name not in built:
                 results.append((name, 'skipped', 'only on Windows', 0))
-            elif not built[name] or (name == 'afweb' and not built['afforget']):
+            elif not built[name] or (name == 'afweb' and not built['afforget']) or (name == 'afwebcmd' and not built['afzitro']):
                 results.append((name, 'FAILED', 'it does not compile: see %s' % logs, 0))
             else:
                 ready.append(name)

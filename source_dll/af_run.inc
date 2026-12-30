@@ -926,6 +926,9 @@ begin
   FChat := AChat;
 end;
 
+{ the account of who asks from a website, looked up before their command runs (af_webcmd.inc) }
+procedure WebOwnAccount(Slot: Integer); forward;
+
 procedure TCommandThread.Execute;
 begin
   GuardWorkerThread;
@@ -937,7 +940,10 @@ begin
       if FCmd = '#render' then
         RenderResult(FSlot)
       else
+      begin
+        if FSlot >= WEB_SLOT then WebOwnAccount(FSlot);
         DispatchCommand(FSlot, FCmd, FParams, FWho, FAdmin, FChat);
+      end;
     except
       on E: Exception do
       begin

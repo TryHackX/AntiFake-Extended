@@ -98,6 +98,8 @@ What you still fill in
     Every example leaves a website out: WebSettings = 0 and WebVerdicts = 0. Switch them on only
     with Engine = mysql, a database on the machine of the game servers (or behind a VPN or a
     tunnel) and a website account that may only add requests. README.md, "A website", says more.
+    WebCommands needs no database: 1 lets the players of a ZitroStats website type the commands of
+    [PlayerCommands] in its chat, each answer only for the one who asked (privacy-strict: 0).
 
 Never publish a settings.ini with your passwords in it.
 

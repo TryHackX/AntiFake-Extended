@@ -1,7 +1,7 @@
 unit Antifake;
 
 { =========================================================================================
-  AntiFake Extended System Advanced 2.6.0 - the script side.
+  AntiFake Extended System Advanced 2.7.0 - the script side.
 
   Everything that thinks is in antifake_dll: the profiles, the searching, the visits, the
   Steam lookups, the multi-account score, the storage and every table that is drawn.
@@ -109,6 +109,9 @@ external {$IFDEF WIN32} 'Get_Load_Millis@scripts/AntiFake-Extended/antifake_dll.
 function DLL_Notice_Line(): PChar;
 external {$IFDEF WIN32} 'Notice_Line@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Notice_Line@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
+procedure DLL_Web_Commands(Folder: PChar);
+external {$IFDEF WIN32} 'Web_Commands@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Web_Commands@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
+
 function DLL_Admin_Warning(): PChar;
 external {$IFDEF WIN32} 'Admin_Warning@scripts/AntiFake-Extended/antifake_dll.dll cdecl' {$ELSE} 'Admin_Warning@scripts/AntiFake-Extended/antifake_dll.so cdecl' {$ENDIF};
 
@@ -172,8 +175,10 @@ external {$IFDEF WIN32} 'Get_Settings_Gen@scripts/AntiFake-Extended/antifake_dll
 implementation
 
 const
-  AF_VERSION = '2.6.0';
+  AF_VERSION = '2.7.0';
   INI_FILE = 'scripts/AntiFake-Extended/settings.ini';
+  { where the worker of a website leaves the commands typed in its chat }
+  WEB_FOLDER = 'scripts/AntiFake-Extended/';
   DB_FILE_CONST = 'nickreg/antifake.dat';
   CMD_PREFIX = '/';
   CONSOLE_SLOT = 33;
@@ -271,7 +276,7 @@ var
   SAVE_INTERVAL, TASK_TIMEOUT_TICKS, LOCATE_TIMEOUT, JOURNAL_SECONDS: Integer;
   LastMaintTick, LastJournalTick, TimeUpdateSeconds: Integer;
   USE_ON_SPEAK_CMD, USE_ON_COMMAND, USE_ON_ADMIN_COMMAND: Boolean;
-  USE_GEODATA, PUBLIC_ENABLED, STEAM_ENABLED, MULTI_NOTICE: Boolean;
+  USE_GEODATA, PUBLIC_ENABLED, STEAM_ENABLED, MULTI_NOTICE, WEB_COMMANDS: Boolean;
   MYSQL_ON: Boolean;   { Engine: 0 = local: the file only, 1 = mirror: the file with a copy in MySQL, 2 = mysql: one database for every server }
   { the colours of [Colors] in settings.ini, the ones the library writes its own lines in }
   COLOR_INFO, COLOR_WARN, COLOR_GOOD: Integer;
@@ -1034,6 +1039,14 @@ begin
       end;
     end;
 
+  { the commands typed in the chat of a website: the library takes them and answers by itself }
+  if WEB_COMMANDS then
+    if Ticks mod 6 = 0 then
+    begin
+      Note := WEB_FOLDER;
+      DLL_Web_Commands(PChar(Note));
+    end;
+
   if DLL_Is_Load_In_Progress() then Exit;
 
   if not DatabaseLoaded then
@@ -1318,6 +1331,10 @@ begin
   Path := 'journalseconds';         JOURNAL_SECONDS := DLL_Get_Setting_Int(PChar(Path));
   Path := 'linespertick';           OUT_PER_TICK := DLL_Get_Setting_Int(PChar(Path));
   Path := 'maxqueuedlines';         OUT_MAX_LINES := DLL_Get_Setting_Int(PChar(Path));
+  Path := 'webcommands';            WEB_COMMANDS := DLL_Get_Setting_Int(PChar(Path)) > 0;
+  { also when they are off: the list a website had of them goes }
+  Path := WEB_FOLDER;
+  DLL_Web_Commands(PChar(Path));
   Path := 'databasefile';
   DB_FILE := DLL_Get_Setting_Str(PChar(Path));
   if DB_FILE = '' then DB_FILE := DB_FILE_CONST;
